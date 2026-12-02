@@ -1,0 +1,50 @@
+{
+ "code": 0,
+ "data": {
+  "datasets": [
+   {
+    "datasetId": "d_fx_private_rents",
+    "name": "Private residential rental index (fixture)",
+    "managedByAgencyName": "Urban Redevelopment Authority",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-23T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_bus_stops",
+    "name": "Bus stops by planning area (fixture)",
+    "managedByAgencyName": "Land Transport Authority",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-22T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_recycling",
+    "name": "Waste recycled by material type (fixture)",
+    "managedByAgencyName": "National Environment Agency",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-21T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_geojson",
+    "name": "Park connector network (fixture, GeoJSON)",
+    "managedByAgencyName": "Urban Redevelopment Authority",
+    "format": "GEOJSON",
+    "lastUpdatedAt": "2026-10-01T00:00:00+08:00"
+   }
+  ],
+  "pages": 2,
+  "rowCount": 9
+ },
+ "errorMsg": ""
+}
