@@ -36,6 +36,17 @@
     "coverageEnd": "2026-10-31"
    },
    {
+    "datasetId": "d_fx_directory",
+    "name": "Community centre directory (fixture)",
+    "managedByAgencyName": "Urban Redevelopment Authority",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-20T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
     "datasetId": "d_fx_geojson",
     "name": "Park connector network (fixture, GeoJSON)",
     "managedByAgencyName": "Urban Redevelopment Authority",
@@ -44,7 +55,7 @@
    }
   ],
   "pages": 2,
-  "rowCount": 9
+  "rowCount": 10
  },
  "errorMsg": ""
 }

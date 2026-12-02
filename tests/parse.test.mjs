@@ -21,7 +21,7 @@ test("parseCatalogPage rejects error envelopes", () => {
 });
 test("isChartable keeps CSV only", () => {
   const { datasets } = parseCatalogPage(fx("catalog-page-2.json"));
-  assert.deepEqual(datasets.filter(isChartable).map((d) => d.format), ["CSV", "CSV", "CSV"]);
+  assert.deepEqual(datasets.filter(isChartable).map((d) => d.format), ["CSV", "CSV", "CSV", "CSV"]);
 });
 
 test("parseRows handles datastore_search and drops _id", () => {
@@ -135,4 +135,44 @@ test("formatNumber scales precision", async () => {
   assert.equal(formatNumber(3.14159), "3.14");
   assert.equal(formatNumber(1250000, "compact"), "1.3M");
   assert.equal(formatNumber(null), "–");
+});
+
+// ---- defensive list-rows shapes ----
+test("parseRows: v2 rows as objects, columns detected from first rows (union)", () => {
+  const r = parseRows({ code: 0, data: { rows: [{ month: "2020-01", value: "1,200" }, { month: "2020-02", value: "1,300", note: "p" }] } });
+  assert.deepEqual(r.fields, ["month", "value", "note"]);
+  assert.equal(r.total, 2);
+});
+test("parseRows: v2 rows as arrays with column names", () => {
+  const r = parseRows({ code: 0, data: { columns: [{ name: "year" }, "count"], rows: [["2019", "5"], ["2020", "7"]], total: 2 } });
+  assert.deepEqual(r.fields, ["year", "count"]);
+  assert.deepEqual(r.records[1], { year: "2020", count: "7" });
+});
+test("parseRows: empty v2 data and junk rows don't throw", () => {
+  assert.deepEqual(parseRows({ code: 0, data: {} }), { records: [], fields: [], total: 0 });
+  assert.equal(parseRows({ code: 0, data: { rows: [null, 3, { a: 1 }] } }).records.length, 1);
+});
+test("numeric strings are coerced; v2 rows chart end to end", () => {
+  const { records, fields } = parseRows({ code: 0, data: { rows: [
+    { quarter: "2020-Q1", amount: "1,000" }, { quarter: "2020-Q2", amount: " 1,500 " }, { quarter: "2020-Q3", amount: "na" }, { quarter: "2020-Q4", amount: "2000.5" }] } });
+  const s = inferSpec(records, fields);
+  assert.equal(s.x, "quarter"); assert.equal(s.y, "amount");
+  const b = buildSeries(records, s);
+  assert.deepEqual(b.series[0].points.map((p) => p.y), [1000, 1500, 2000.5]);
+});
+test("parsePeriod: ISO timestamps and dd/mm/yyyy", () => {
+  assert.deepEqual(parsePeriod("2021-07-04T08:00:00+08:00"), { t: Date.UTC(2021, 6, 4), grain: "day" });
+  assert.deepEqual(parsePeriod("04/07/2021"), { t: Date.UTC(2021, 6, 4), grain: "day" });
+  assert.equal(parsePeriod("31/02/2021"), null);
+  assert.equal(parsePeriod("2021-02-30"), null);
+});
+test("retryAfterMs honours seconds and HTTP dates, with a cap and a fallback", async () => {
+  globalThis.localStorage ??= undefined;
+  const { retryAfterMs } = await import("../src/api.js");
+  assert.equal(retryAfterMs("3"), 3000);
+  assert.equal(retryAfterMs("999"), 60000);
+  const now = Date.parse("2026-12-02T00:00:00Z");
+  assert.equal(retryAfterMs("Wed, 02 Dec 2026 00:00:05 GMT", 0, now), 5000);
+  assert.equal(retryAfterMs(null, 0), 10000);
+  assert.equal(retryAfterMs("garbage", 1), 20000);
 });

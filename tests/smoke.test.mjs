@@ -50,7 +50,7 @@ test("home lists datasets, search filters, dataset renders a line chart", async 
   const { p, ctx, errors } = await page(1280);
   await p.goto(BASE);
   await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
-  assert.equal(await p.locator(".results .card").count(), 8, "non-CSV filtered out");
+  assert.equal(await p.locator(".results .card").count(), 9, "non-CSV filtered out");
   await shot(p, "after-home-1280");
   await p.getByLabel("Search datasets and agencies").fill("resale");
   await p.waitForFunction(() => document.querySelectorAll(".results .card").length === 1);
@@ -98,6 +98,43 @@ test("row errors show a message and retry", async () => {
   await p.goto(BASE + "#/d/d_fx_rainfall");
   await p.getByRole("button", { name: "Retry" }).waitFor({ timeout: 15000 });
   assert.match(await p.locator("#chart-state").textContent(), /Request failed \(404\)/);
+  await ctx.close();
+});
+
+test("datasets with nothing numeric show a clear can't-chart state", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.goto(BASE + "#/d/d_fx_directory");
+  await p.getByText(/can’t chart this dataset/).waitFor({ timeout: 15000 });
+  assert.equal(await p.getByRole("link", { name: /Open on data.gov.sg/ }).getAttribute("href"), "https://data.gov.sg/datasets/d_fx_directory/view");
+  assert.equal(await p.locator("svg.chart").count(), 0);
+  assert.ok(await p.locator("#table-view").evaluate((d) => d.open));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("on the production host the app calls same-origin /api/dgs/ paths", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const p = await ctx.newPage();
+  const seen = [];
+  await p.route("https://sggraphs.natwong.dev/**", async (r) => {
+    const u = new URL(r.request().url());
+    if (u.pathname.startsWith("/api/dgs/")) {
+      seen.push(u.pathname);
+      if (u.pathname === "/api/dgs/catalog/datasets") return r.fulfill({ contentType: "application/json", body: fx(`catalog-page-${u.searchParams.get("page")}.json`) });
+      if (u.pathname === "/api/dgs/action/datastore_search") return r.fulfill({ contentType: "application/json", body: fx(`rows-${u.searchParams.get("resource_id")}.json`) });
+      return r.fulfill({ status: 404, body: "" });
+    }
+    const res = await fetch(BASE + u.pathname.slice(1)).catch(() => null);
+    if (!res || !res.ok) return r.fulfill({ status: 404, body: "" });
+    r.fulfill({ status: 200, body: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get("content-type") });
+  });
+  await p.route(/data\.gov\.sg\//, (r) => (new URL(r.request().url()).hostname === "sggraphs.natwong.dev" ? r.fallback() : r.abort()));
+  const catalogReq = p.waitForResponse((q) => new URL(q.url()).pathname === "/api/dgs/catalog/datasets", { timeout: 15000 });
+  await p.goto("https://sggraphs.natwong.dev/#/d/d_fx_bus_stops");
+  await p.locator("svg.chart g.bar").first().waitFor({ timeout: 15000 });
+  await catalogReq;
+  assert.ok(seen.includes("/api/dgs/catalog/datasets"));
+  assert.ok(seen.includes("/api/dgs/action/datastore_search"));
   await ctx.close();
 });
 

@@ -14,12 +14,13 @@ const names = [
   ["d_fx_private_rents", "Private residential rental index (fixture)", 5],
   ["d_fx_bus_stops", "Bus stops by planning area (fixture)", 2],
   ["d_fx_recycling", "Waste recycled by material type (fixture)", 3],
+  ["d_fx_directory", "Community centre directory (fixture)", 5],
 ];
 const ds = (i) => ({ datasetId: names[i][0], name: names[i][1], managedByAgencyName: agencies[names[i][2]], format: "CSV", status: "active",
   createdAt: "2023-01-01T00:00:00+08:00", lastUpdatedAt: `2026-11-${String(28 - i).padStart(2, "0")}T09:00:00+08:00`, coverageStart: "2017-01-01", coverageEnd: "2026-10-31" });
 const page = (idx, pages) => ({ code: 0, data: { datasets: idx.map(ds), pages, rowCount: names.length + 1 }, errorMsg: "" });
 writeFileSync(new URL("catalog-page-1.json", dir), JSON.stringify(page([0, 1, 2, 3, 4], 2), null, 1));
-const p2 = page([5, 6, 7], 2); p2.data.datasets.push({ datasetId: "d_fx_geojson", name: "Park connector network (fixture, GeoJSON)", managedByAgencyName: agencies[5], format: "GEOJSON", lastUpdatedAt: "2026-10-01T00:00:00+08:00" });
+const p2 = page([5, 6, 7, 8], 2); p2.data.datasets.push({ datasetId: "d_fx_geojson", name: "Park connector network (fixture, GeoJSON)", managedByAgencyName: agencies[5], format: "GEOJSON", lastUpdatedAt: "2026-10-01T00:00:00+08:00" });
 writeFileSync(new URL("catalog-page-2.json", dir), JSON.stringify(p2, null, 1));
 
 const ckan = (records, fields) => ({ help: "datastore_search", success: true, result: { resource_id: "x", fields: [{ type: "int4", id: "_id" }, ...fields.map((id) => ({ type: "text", id }))], records: records.map((r, i) => ({ _id: i + 1, ...r })), total: records.length, limit: 2500, offset: 0 } });
@@ -42,4 +43,6 @@ writeFileSync(new URL("rows-d_fx_cpi_wide.json", dir), JSON.stringify(ckan(wide,
 // category, no time
 const areas = ["Bedok", "Tampines", "Jurong West", "Woodlands", "Hougang", "Yishun", "Ang Mo Kio", "Sengkang", "Choa Chu Kang", "Bukit Merah", "Pasir Ris", "Queenstown", "Toa Payoh", "Punggol", "Clementi"];
 writeFileSync(new URL("rows-d_fx_bus_stops.json", dir), JSON.stringify(ckan(areas.map((a) => ({ planning_area: a, region: "R", number_of_bus_stops: String(Math.round(60 + rnd() * 180)) })), ["planning_area", "region", "number_of_bus_stops"])));
+// text-only: nothing numeric to chart
+writeFileSync(new URL("rows-d_fx_directory.json", dir), JSON.stringify(ckan(areas.map((a) => ({ name: `${a} Community Club`, planning_area: a, postal_code: "S" + String(100000 + Math.round(rnd() * 800000)) })), ["name", "planning_area", "postal_code"])));
 console.log("fixtures written");

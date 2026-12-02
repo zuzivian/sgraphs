@@ -226,13 +226,23 @@ async function renderDataset(r) {
   const wide = detectWide(fields);
   if (wide) { records = wideToLong(records, wide); fields = ["period", "series", "value"]; }
 
-  if (!records.length) {
-    $("#chart-state").innerHTML = `This dataset has no rows to chart. <a href="${esc(CONFIG.datasetPage(r.id))}" target="_blank" rel="noopener">See it on data.gov.sg</a>.`;
-    return;
-  }
+  if (!records.length) return cantChart(r.id, "This dataset has no rows.");
   const auto = inferSpec(records, fields);
+  if (!auto) return cantChart(r.id, "We can’t chart this dataset: it has no numeric column to plot.", fields, records);
   const prof = profileColumns(records, fields);
   drawFor(r, records, fields, prof, auto, data, wide);
+}
+
+/** Clear "can't chart" state with a way out, plus a sample of the rows when there are any. */
+function cantChart(id, reason, fields = [], records = []) {
+  const st = $("#chart-state");
+  st.hidden = false;
+  st.classList.add("cant");
+  st.innerHTML = `<div><strong>${esc(reason)}</strong><br>Open it on data.gov.sg to browse or download the full table.</div>
+    <a class="btn primary" href="${esc(CONFIG.datasetPage(id))}" target="_blank" rel="noopener">Open on data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>`;
+  $("#controls").innerHTML = "";
+  if (records.length) renderTable(fields, records.slice(0, 50), humanize);
+  else $("#table-view").hidden = true;
 }
 
 function drawFor(r, records, fields, prof, auto, data, wide) {

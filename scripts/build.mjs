@@ -3,7 +3,8 @@
 //   SKIP_SNAPSHOT=1 npm run build   -> skip the network step
 import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
 import { parseCatalogPage } from "../src/parse.js";
-import { CONFIG } from "../src/config.js";
+import { UPSTREAM } from "../src/config.js";
+const CONFIG = { ...UPSTREAM, minIntervalMs: 2200 };
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -18,7 +19,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
   for (let i = 0; i < 4; i++) {
     const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
-    if (res.status === 429 || res.status >= 500) { await sleep(11000); continue; }
+    if (res.status === 429 || res.status >= 500) {
+      const ra = Number(res.headers.get("Retry-After"));
+      await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(60, ra) * 1000 : 11000 * (i + 1));
+      continue;
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
     return res.json();
   }

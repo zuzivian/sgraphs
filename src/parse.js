@@ -35,14 +35,23 @@ export function parseRows(json) {
     fields = (json.result.fields || []).map((f) => f.id).filter(Boolean);
     total = Number(json.result.total);
   } else if (json && json.code === 0 && json.data) {
-    records = json.data.rows || json.data.records || [];
-    fields = [];
-    total = Number(json.data.total);
+    // v2 list-rows: schema isn't documented in detail, so accept objects or arrays + column names.
+    const d = json.data;
+    const raw = d.rows || d.records || [];
+    const cols = (d.columns || d.fields || []).map((c) => (typeof c === "string" ? c : c && (c.id || c.name))).filter(Boolean);
+    records = raw.map((r) => (Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r)).filter((r) => r && typeof r === "object");
+    fields = cols;
+    total = Number(d.total ?? d.totalRows ?? d.count);
   } else {
     const msg = json && (json.error?.message || json.errorMsg || json.message);
     throw new Error(msg ? `Data error: ${msg}` : "Unexpected data response");
   }
-  if (!fields.length && records.length) fields = Object.keys(records[0]);
+  if (!fields.length && records.length) {
+    // Detect columns from the first rows (union, first-seen order).
+    const seen = new Set();
+    for (const r of records.slice(0, 50)) for (const k of Object.keys(r)) seen.add(k);
+    fields = [...seen];
+  }
   fields = fields.filter((f) => f !== "_id" && f !== "_full_count" && f !== "rank");
   return { records, fields, total: Number.isFinite(total) ? total : records.length };
 }
@@ -75,7 +84,8 @@ export function parsePeriod(v) {
   let m;
   if ((m = s.match(/^(\d{4})$/))) return per(+m[1], 0, 1, "year");
   if ((m = s.match(/^(\d{4})[-/](\d{1,2})$/)) && +m[2] >= 1 && +m[2] <= 12) return per(+m[1], +m[2] - 1, 1, "month");
-  if ((m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ].*)?$/))) return per(+m[1], +m[2] - 1, +m[3], "day");
+  if ((m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ].*)?$/))) return day(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) return day(+m[3], +m[2], +m[1]); // dd/mm/yyyy (SG)
   if ((m = s.match(/^(\d{4})\s*-?\s*Q([1-4])$/i)) || (m = s.match(/^(\d{4})\s*([1-4])Q$/i)))
     return per(+m[1], (+m[2] - 1) * 3, 1, "quarter");
   if ((m = s.match(/^(\d{4})\s*-?\s*H([12])$/i))) return per(+m[1], (+m[2] - 1) * 6, 1, "half");
@@ -85,6 +95,11 @@ export function parsePeriod(v) {
     return per(+m[2], MONTHS.indexOf(m[1].toLowerCase()), 1, "month");
   if ((m = s.match(/^(\d{4})-?W(\d{1,2})$/i))) return { t: Date.UTC(+m[1], 0, 1 + (+m[2] - 1) * 7), grain: "week" };
   return null;
+}
+function day(y, mo, d) {
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const p = per(y, mo - 1, d, "day");
+  return p && new Date(p.t).getUTCDate() === d ? p : null;
 }
 function per(y, mo, d, grain) {
   if (y < 1800 || y > 2200) return null;

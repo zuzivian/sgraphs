@@ -46,17 +46,31 @@ runtime. Set `SKIP_SNAPSHOT=1` to skip that step.
 **APIs used** (see the [data.gov.sg developer guide](https://guide.data.gov.sg/developer-guide/dataset-apis)):
 
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets?page=N`: list all datasets
-- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=&offset=`: rows
+- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>`: rows (at most 4 pages, i.e. 10,000 rows)
 - The CSV link goes to the dataset's official page (`https://data.gov.sg/datasets/<id>/view`),
   because the download API returns signed URLs that expire after an hour.
 
 **Rate limits and keys.** The APIs work without a key. Unauthenticated limits are low and
-reset every 10 seconds, with HTTP 429 when exceeded. So all requests go through one
-queue spaced 2.2 s apart, and 429s back off and retry. No API key is used or stored. If
+reset every 10 seconds, with HTTP 429 when exceeded. So the build-time catalogue snapshot
+is the primary path. At runtime, requests go one at a time through a single queue
+spaced 2.2 s apart, never in parallel. A 429 or 5xx waits for `Retry-After` (capped at
+60 s), or else backs off, and retries. The catalogue is cached in localStorage for 24 h,
+and rows in sessionStorage for the tab's lifetime. No API key is used or stored. If
 you ever add one, keep it server-side, never in this repo.
 
-**CORS.** The site calls the APIs straight from the browser. If that's ever blocked,
-point `catalogBase` / `datastoreBase` in `src/config.js` at a same-origin proxy.
+**Same-origin proxy (production).** When the page is served from `sggraphs.natwong.dev`,
+the browser calls same-origin paths instead of data.gov.sg directly (see `PROXIED_HOSTS`
+in `src/config.js`). The host **must** rewrite them 1:1, preserving the query string:
+
+| Browser calls | Rewrite to |
+| --- | --- |
+| `/api/dgs/catalog/:path*` | `https://api-production.data.gov.sg/v2/public/api/:path*` |
+| `/api/dgs/action/:path*` | `https://data.gov.sg/api/action/:path*` |
+
+Only these two upstream requests are made: `…/v2/public/api/datasets?page=N` and
+`…/api/action/datastore_search?resource_id=…&limit=…&offset=…`. Everywhere else
+(local dev, previews), the browser calls the upstreams directly. The build-time snapshot
+always calls the upstreams directly from Node.
 
 **Shareable URLs.** `#/d/<datasetId>?y=<column>&x=<column>&s=<split>&agg=sum|mean|count&type=line|bar`.
 Search is shareable too: `#/?q=rainfall&agency=...`.
@@ -65,6 +79,8 @@ Search is shareable too: `#/?q=rainfall&agency=...`.
 quarter, …) becomes a line chart over time, split by a low-cardinality column when there is one.
 Tables with periods as columns (common in statistics tables) are reshaped first. Data
 without a time column becomes a sorted horizontal bar chart. Each chart has an accessible table view.
+If a dataset has nothing numeric to plot, the page says so plainly, links to it on data.gov.sg
+and shows a sample of the rows instead of a broken chart.
 
 ## Fixtures
 
