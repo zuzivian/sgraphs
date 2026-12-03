@@ -1,0 +1,144 @@
+import { CONFIG } from "./config.js";
+import { parseCatalogPage, parseRows } from "./parse.js";
+
+// ---------- small cache: memory first, then Web Storage (best effort) ----------
+// Catalogue -> localStorage with a TTL; rows -> sessionStorage (cleared with the tab).
+const mem = new Map();
+const PREFIX = "sgraphs:v1:";
+const store = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
+
+function cacheGet(key, { kind = "local", ttl = Infinity } = {}) {
+  if (mem.has(key)) return mem.get(key);
+  try {
+    const raw = store(kind)?.getItem(PREFIX + key);
+    if (!raw) return null;
+    const { at, value } = JSON.parse(raw);
+    if (Date.now() - at > ttl) return null;
+    mem.set(key, value);
+    return value;
+  } catch { return null; }
+}
+function cacheSet(key, value, { kind = "local", maxBytes = 2_000_000 } = {}) {
+  mem.set(key, value);
+  try {
+    const raw = JSON.stringify({ at: Date.now(), value });
+    if (raw.length < maxBytes) store(kind)?.setItem(PREFIX + key, raw);
+  } catch { /* quota or private mode: memory cache is enough */ }
+}
+
+// ---------- one polite request queue ----------
+let last = 0;
+let chain = Promise.resolve();
+const sleep = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
+});
+
+export class ApiError extends Error {
+  constructor(message, { status, kind } = {}) { super(message); this.status = status; this.kind = kind; }
+}
+
+/** Fetch JSON through a single spaced-out queue, retrying 429/5xx with backoff. */
+export function getJSON(url, { signal, retries = 3 } = {}) {
+  const run = async () => {
+    for (let attempt = 0; ; attempt++) {
+      const wait = last + CONFIG.minIntervalMs - Date.now();
+      if (wait > 0) await sleep(wait, signal);
+      last = Date.now();
+      let res;
+      try {
+        res = await fetch(url, { signal, headers: { Accept: "application/json" }, credentials: "omit" });
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        if (attempt < 1) { await sleep(1500, signal); continue; }
+        throw new ApiError("Couldn't reach data.gov.sg. Check your connection and try again.", { kind: "network" });
+      }
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt < retries) {
+          await sleep(retryAfterMs(res.headers.get("Retry-After"), attempt), signal);
+          continue;
+        }
+        throw new ApiError(
+          res.status === 429 ? "data.gov.sg is rate-limiting requests right now. Wait a few seconds and retry." : `data.gov.sg returned an error (${res.status}).`,
+          { status: res.status, kind: res.status === 429 ? "rate" : "server" }
+        );
+      }
+      if (!res.ok) throw new ApiError(`Request failed (${res.status}).`, { status: res.status, kind: "http" });
+      return res.json();
+    }
+  };
+  const p = chain.then(run, run);
+  chain = p.catch(() => {});
+  return p;
+}
+
+/** Honour Retry-After (seconds or HTTP date, capped at 60 s); else back off from the 10 s window. */
+export function retryAfterMs(header, attempt = 0, now = Date.now()) {
+  if (header) {
+    const secs = Number(header);
+    if (Number.isFinite(secs) && secs >= 0) return Math.min(60_000, secs * 1000);
+    const at = Date.parse(header);
+    if (!Number.isNaN(at)) return Math.min(60_000, Math.max(0, at - now));
+  }
+  return 10_000 * (attempt + 1);
+}
+
+// ---------- catalogue ----------
+
+/**
+ * Load the full dataset catalogue. Order: memory/localStorage cache -> static snapshot -> live API (paged).
+ * onProgress({ datasets, page, pages }) is called as pages arrive so the UI can render early.
+ */
+export async function loadCatalog({ signal, onProgress } = {}) {
+  const cached = cacheGet("catalog", { ttl: CONFIG.catalogTtlMs });
+  if (cached) return { datasets: cached.datasets, source: "cache", fetchedAt: cached.fetchedAt };
+
+  try {
+    const res = await fetch(CONFIG.snapshotUrl, { signal });
+    if (res.ok) {
+      const snap = await res.json();
+      if (Array.isArray(snap.datasets) && snap.datasets.length) {
+        cacheSet("catalog", snap);
+        return { datasets: snap.datasets, source: "snapshot", fetchedAt: snap.fetchedAt };
+      }
+    }
+  } catch (e) { if (e.name === "AbortError") throw e; }
+
+  const all = [];
+  const first = parseCatalogPage(await getJSON(`${CONFIG.catalogBase}/datasets?page=1`, { signal }));
+  all.push(...first.datasets);
+  onProgress?.({ datasets: all.slice(), page: 1, pages: first.pages });
+  for (let page = 2; page <= first.pages; page++) {
+    const next = parseCatalogPage(await getJSON(`${CONFIG.catalogBase}/datasets?page=${page}`, { signal }));
+    if (!next.datasets.length) break;
+    all.push(...next.datasets);
+    onProgress?.({ datasets: all.slice(), page, pages: first.pages });
+  }
+  const value = { datasets: dedupe(all), fetchedAt: new Date().toISOString() };
+  cacheSet("catalog", value, { maxBytes: 4_000_000 });
+  return { ...value, source: "live" };
+}
+const dedupe = (list) => [...new Map(list.map((d) => [d.id, d])).values()];
+
+// ---------- rows ----------
+
+/** Load up to CONFIG.maxRows rows of one dataset via datastore_search. */
+export async function loadRows(id, { signal, onProgress } = {}) {
+  const key = "rows:" + id;
+  const cached = cacheGet(key, { kind: "session" });
+  if (cached) return cached;
+  const records = [];
+  let fields = [], total = 0;
+  for (let offset = 0; offset < CONFIG.maxRows; offset += CONFIG.rowsPageSize) {
+    const url = `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}`;
+    const page = parseRows(await getJSON(url, { signal }));
+    if (!fields.length) fields = page.fields;
+    total = page.total;
+    records.push(...page.records);
+    onProgress?.({ loaded: records.length, total });
+    if (page.records.length < CONFIG.rowsPageSize || records.length >= total) break;
+  }
+  const value = { records, fields, total, truncated: total > records.length };
+  cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
+  return value;
+}

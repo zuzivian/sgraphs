@@ -1,0 +1,65 @@
+{
+ "code": 0,
+ "data": {
+  "datasets": [
+   {
+    "datasetId": "d_fx_resale_monthly",
+    "name": "Resale flat prices by flat type (monthly, fixture)",
+    "managedByAgencyName": "Housing & Development Board",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-28T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_cpi_wide",
+    "name": "Consumer price index, quarterly (fixture)",
+    "managedByAgencyName": "Singapore Department of Statistics",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-27T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_rail_ridership",
+    "name": "Average daily rail ridership by line (fixture)",
+    "managedByAgencyName": "Land Transport Authority",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-26T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_rainfall",
+    "name": "Monthly total rainfall (fixture)",
+    "managedByAgencyName": "National Environment Agency",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-25T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   },
+   {
+    "datasetId": "d_fx_employment",
+    "name": "Employment change by industry (fixture)",
+    "managedByAgencyName": "Ministry of Manpower",
+    "format": "CSV",
+    "status": "active",
+    "createdAt": "2023-01-01T00:00:00+08:00",
+    "lastUpdatedAt": "2026-11-24T09:00:00+08:00",
+    "coverageStart": "2017-01-01",
+    "coverageEnd": "2026-10-31"
+   }
+  ],
+  "pages": 2,
+  "rowCount": 10
+ },
+ "errorMsg": ""
+}

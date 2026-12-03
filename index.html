@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en-SG">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SGraphs · Singapore open data, charted</title>
+  <meta name="description" content="An unofficial, independent explorer that charts Singapore's public datasets from data.gov.sg." />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f6f1e9" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#14181b" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://api-production.data.gov.sg" crossorigin />
+  <link rel="preconnect" href="https://data.gov.sg" crossorigin />
+  <link rel="stylesheet" href="./src/styles.css" />
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <header class="site">
+    <div class="wrap bar">
+      <a class="brand" href="#/" aria-label="SGraphs home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="8" class="mark-bg" />
+          <path class="mark-petal" d="M16 5c3 4 3 7 0 11-3-4-3-7 0-11Zm0 22c-3-4-3-7 0-11 3 4 3 7 0 11ZM5 16c4-3 7-3 11 0-4 3-7 3-11 0Zm22 0c-4 3-7 3-11 0 4-3 7-3 11 0Z" />
+          <circle cx="16" cy="16" r="2.2" class="mark-dot" />
+        </svg>
+        <span>SGraphs</span>
+      </a>
+      <span class="tag">Unofficial explorer</span>
+      <button type="button" id="theme" class="icon-btn" aria-label="Toggle dark mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="view" class="wrap" tabindex="-1">
+    <noscript><p>SGraphs needs JavaScript to load and chart datasets.</p></noscript>
+  </main>
+
+  <footer class="site">
+    <div class="wrap">
+      <p><strong>Unofficial. Data from data.gov.sg under the <a href="https://data.gov.sg/open-data-licence" target="_blank" rel="noopener">Singapore Open Data Licence v1.0</a>.</strong></p>
+      <p>SGraphs is an independent project and is not affiliated with, or endorsed by, any government agency. Figures are shown as published; check the source before relying on them.</p>
+      <p><a href="https://github.com/zuzivian/sgraphs" target="_blank" rel="noopener">Source on GitHub</a></p>
+    </div>
+  </footer>
+</body>
+</html>
