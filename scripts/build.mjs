@@ -5,9 +5,12 @@
 //   SNAPSHOT_MAX_MINUTES=40   time cap for the snapshot; on cap or failure a partial snapshot is written
 //   SMOKE_IDS=d_a,d_b,d_c     datasets to smoke-fetch (default: two known datasets + one from the snapshot)
 //   SKIP_SMOKE=1              skip the smoke-fetch step
+//   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
 import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable } from "../src/parse.js";
 import { UPSTREAM } from "../src/config.js";
+import { FEATURED } from "../src/featured.js";
+import { summarize, caption } from "../src/insights.js";
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -101,4 +104,31 @@ if (!process.env.SKIP_SMOKE) {
       console.log(`chart: ${spec ? `${spec.type} x=${spec.x} y=${spec.y} series=${spec.series || "-"} agg=${spec.agg} -> ${built.series.length} series, ${built.series[0]?.points.length ?? 0} points` : "CAN'T CHART (no numeric column)"}`);
     } catch (e) { console.log(`datastore_search FAILED: ${e.message}`); }
   }
+}
+
+// ---------- 3. precompute featured cards (one request each) ----------
+if (!process.env.SKIP_FEATURED) {
+  console.log("\n--- featured cards ---");
+  const cards = {};
+  const known = new Set(datasets.map((d) => d.id));
+  let ok = 0, failsInARow = 0;
+  for (const f of FEATURED) {
+    if (failsInARow >= 3) { console.log(`SKIP ${f.id} ${f.title}: API unreachable, not trying further cards`); continue; }
+    if (datasets.length && !known.has(f.id)) console.log(`WARN ${f.id} not in catalogue snapshot`);
+    try {
+      const rows = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(f.id)}&limit=2500`));
+      const s = summarize(rows);
+      const cap = s && (caption(s, f.caption) || caption(s, "auto"));
+      cards[f.id] = s && cap ? s : null;
+      if (cards[f.id]) ok++;
+      failsInARow = 0;
+      console.log(`${cards[f.id] ? "OK  " : "HIDE"} ${f.id} ${f.title}: ${s ? `${s.kind}, ${s.points.length} pts, series="${s.seriesName}" -> "${cap?.text}"` : `not summarisable (${rows.records.length}/${rows.total} rows, fields=${rows.fields.join(",")})`}`);
+    } catch (e) {
+      failsInARow++;
+      console.log(`SKIP ${f.id} ${f.title}: ${e.message} (card will load lazily at runtime)`);
+    }
+  }
+  // Ids that failed to fetch are left out, so the browser retries them lazily; null hides a card.
+  writeFileSync(new URL("featured.json", out), JSON.stringify({ builtAt: new Date().toISOString(), cards }));
+  console.log(`wrote dist/featured.json: ${ok}/${FEATURED.length} cards ready`);
 }

@@ -67,3 +67,26 @@ test("parseDatasetMeta is defensive", () => {
   assert.deepEqual([m.id, m.name, m.agency, m.updated], ["d_q", "X", "Y", "2026-01-01"]);
   assert.equal(parseDatasetMeta({ code: 0, data: { title: "T" } }, "d").agency, "Unknown agency");
 });
+
+test("queue: user requests jump ahead of low-priority card requests", async () => {
+  const { getJSON } = await import("../src/api.js");
+  const order = [];
+  globalThis.fetch = async (url) => { order.push(String(url)); return new Response("{}"); };
+  const lows = [1, 2, 3].map((i) => getJSON(`https://x/card${i}`, { low: true }));
+  const high = getJSON("https://x/rows");
+  await Promise.all([...lows, high]);
+  assert.equal(order[0], "https://x/card1", "already running");
+  assert.equal(order[1], "https://x/rows", "user request next");
+});
+test("queue: aborted requests are skipped without fetching", async () => {
+  const { getJSON } = await import("../src/api.js");
+  const order = [];
+  globalThis.fetch = async (url) => { order.push(String(url)); return new Response("{}"); };
+  const ctl = new AbortController();
+  const a = getJSON("https://x/a");
+  const b = getJSON("https://x/b", { signal: ctl.signal, low: true });
+  ctl.abort();
+  await a;
+  await assert.rejects(b, { name: "AbortError" });
+  assert.deepEqual(order, ["https://x/a"]);
+});

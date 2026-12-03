@@ -35,7 +35,21 @@ function cacheSet(key, value, { kind = "local", maxBytes = 2_000_000 } = {}) {
 
 // ---------- one polite request queue ----------
 let last = 0;
-let chain = Promise.resolve();
+// One queue, one request at a time. "low" priority work (featured cards) always yields to
+// anything a person is waiting on (catalogue pages, dataset rows, metadata).
+const pending = [];
+let pumping = false;
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (pending.length) {
+    let i = pending.findIndex((t) => !t.low);
+    if (i < 0) i = 0;
+    const t = pending.splice(i, 1)[0];
+    try { t.resolve(await t.run()); } catch (e) { t.reject(e); }
+  }
+  pumping = false;
+}
 const sleep = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
@@ -46,7 +60,7 @@ export class ApiError extends Error {
 }
 
 /** Fetch JSON through a single spaced-out queue, retrying 429/5xx with backoff. */
-export function getJSON(url, { signal, retries = 3 } = {}) {
+export function getJSON(url, { signal, retries = 3, low = false } = {}) {
   const run = async () => {
     for (let attempt = 0; ; attempt++) {
       const wait = last + CONFIG.minIntervalMs - Date.now();
@@ -74,9 +88,10 @@ export function getJSON(url, { signal, retries = 3 } = {}) {
       return res.json();
     }
   };
-  const p = chain.then(run, run);
-  chain = p.catch(() => {});
-  return p;
+  return new Promise((resolve, reject) => {
+    pending.push({ run: () => (signal?.aborted ? Promise.reject(new DOMException("Aborted", "AbortError")) : run()), resolve, reject, low });
+    pump();
+  });
 }
 
 /** Honour Retry-After (seconds or HTTP date, capped at 60 s); else back off from the 10 s window. */
@@ -180,4 +195,39 @@ export async function loadRows(id, { signal, onProgress } = {}) {
   const value = { records, fields, total, truncated: total > records.length };
   cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
   return value;
+}
+
+// ---------- featured cards ----------
+
+let featuredSnap;
+/** Precomputed card summaries written by the build (dist/featured.json); {} if absent. */
+export async function loadFeaturedSnapshot({ signal } = {}) {
+  if (featuredSnap) return featuredSnap;
+  try {
+    const res = await fetch(CONFIG.featuredUrl, { signal });
+    featuredSnap = res.ok ? (await res.json()).cards || {} : {};
+  } catch (e) { if (e.name === "AbortError") throw e; featuredSnap = {}; }
+  return featuredSnap;
+}
+
+/**
+ * One featured card: precomputed summary, else cache, else ONE queued row request.
+ * Resolves to a summary object or null (card should be hidden).
+ */
+export async function loadCard(id, summarizeFn, { signal } = {}) {
+  const snap = await loadFeaturedSnapshot({ signal });
+  if (id in snap) return snap[id];
+  const key = "card:" + id;
+  const cached = cacheGet(key, { ttl: CONFIG.catalogTtlMs });
+  if (cached) return cached.summary;
+  let summary = null;
+  try {
+    const url = `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}`;
+    summary = summarizeFn(parseRows(await getJSON(url, { signal, retries: 1, low: true })));
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    return null; // don't cache failures: may be transient
+  }
+  cacheSet(key, { summary }, { maxBytes: 200_000 });
+  return summary;
 }

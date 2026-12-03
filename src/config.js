@@ -25,6 +25,8 @@ export const CONFIG = {
   datasetPage: (id) => `https://data.gov.sg/datasets/${encodeURIComponent(id)}/view`,
   // Pre-built catalogue snapshot written by `npm run build` (primary source).
   snapshotUrl: "./catalog.json",
+  // Precomputed featured-card summaries written by `npm run build`.
+  featuredUrl: "./featured.json",
 
   // Unauthenticated limits are small and reset every 10 s (HTTP 429 when exceeded),
   // so all requests go one at a time through a single queue spaced this far apart.

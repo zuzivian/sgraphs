@@ -14,9 +14,16 @@ async function loadPlaywright() {
   }
 }
 const fx = (f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8");
+const { FEATURED } = await import("../src/featured.js");
+// Featured ids are real; in tests their rows come from synthetic fixtures. One is made to fail
+// so we can check that broken cards are hidden.
+const FAILING = FEATURED[3].id;
+const CYCLE = ["rows-d_fx_cpi_wide.json", "rows-d_fx_resale_monthly.json", "rows-d_fx_bus_stops.json"];
+const featuredFixture = (id) => { const i = FEATURED.findIndex((f) => f.id === id); return i < 0 || id === FAILING ? null : CYCLE[i % CYCLE.length]; };
 const PORT = 4791;
 const BASE = `http://localhost:${PORT}/`;
 let server, browser, chromium;
+let rowCalls = [];
 
 before(async () => {
   ({ chromium } = await loadPlaywright());
@@ -29,16 +36,19 @@ after(async () => { await browser?.close(); server?.kill(); });
 async function page(width = 1280, { failRows = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, deviceScaleFactor: process.env.SCREENSHOTS ? 2 : 1 });
   const p = await ctx.newPage();
+  rowCalls = [];
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+  await p.route("**/featured.json", (r) => r.fulfill({ status: 404, body: "" }));
   await p.route("https://api-production.data.gov.sg/**", (r) => {
     const n = new URL(r.request().url()).searchParams.get("page") || "1";
     r.fulfill({ contentType: "application/json", body: fx(`catalog-page-${n}.json`), headers: { "access-control-allow-origin": "*" } });
   });
   await p.route("https://data.gov.sg/api/action/**", (r) => {
     const id = new URL(r.request().url()).searchParams.get("resource_id");
-    const f = `rows-${id}.json`;
+    rowCalls.push(id);
+    const f = featuredFixture(id) || `rows-${id}.json`;
     if (failRows || !existsSync(new URL(`./fixtures/${f}`, import.meta.url))) return r.fulfill({ status: 404, body: "{}", headers: { "access-control-allow-origin": "*" } });
     r.fulfill({ contentType: "application/json", body: fx(f), headers: { "access-control-allow-origin": "*" } });
   });
@@ -48,10 +58,9 @@ const shot = async (p, name) => { if (process.env.SCREENSHOTS) await p.screensho
 
 test("home lists datasets, search filters, dataset renders a line chart", async () => {
   const { p, ctx, errors } = await page(1280);
-  await p.goto(BASE);
+  await p.goto(BASE + "#/?all=1");
   await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
   assert.equal(await p.locator(".results .card").count(), 9, "non-CSV filtered out");
-  await shot(p, "after-home-1280");
   await p.getByLabel("Search datasets and agencies").fill("resale");
   await p.waitForFunction(() => document.querySelectorAll(".results .card").length === 1);
   assert.match(p.url(), /q=resale/);
@@ -80,7 +89,6 @@ test("shareable URL restores settings; wide and category datasets chart", async 
   assert.equal(await p.locator(".legend li").count(), 0, "split cleared via URL");
   await p.goto(BASE + "#/");
   await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
-  await shot(p, "after-home-390");
   await p.goto(BASE + "#/d/d_fx_cpi_wide");
   await p.locator("svg.chart path").first().waitFor({ timeout: 15000 });
   assert.match(await p.locator("#note").textContent(), /reshaped/);
@@ -150,6 +158,8 @@ test("partial snapshot: no crawl on load, honest status, Load more appends pages
     r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
       body: JSON.stringify({ code: 0, data: { pages: 561, datasets: [{ datasetId: `d_live_${n}`, name: `Live page ${n} dataset`, managedByAgencyName: "Live Agency", format: "CSV" }] } }) });
   });
+  await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ cards: {} }) }));
+  await p.route("https://data.gov.sg/**", (r) => r.fulfill({ status: 404, body: "{}" }));
   await p.goto(BASE);
   await p.getByText(/loaded so far \(catalogue page 146 of 561\)/).waitFor({ timeout: 15000 });
   await p.waitForTimeout(500);
@@ -170,6 +180,85 @@ test("deep link to a dataset outside the loaded catalogue looks it up by id", as
   await p.goto(BASE + "#/d/d_fx_unlisted");
   await p.locator("#ds-title").getByText("Unlisted dataset (fixture)").waitFor({ timeout: 20000 });
   assert.equal(await p.locator(".eyebrow").textContent(), "Some Agency");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("home shelves: lazy cards with computed captions; failed card hidden; Surprise me", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.goto(BASE);
+  await p.locator(".shelf").first().waitFor();
+  assert.equal(await p.locator(".shelf").count(), 5);
+  assert.equal(await p.locator("#results-section").isHidden(), true);
+  // Cards fill as they scroll into view; scroll through the page.
+  for (let y = 0; y < 4000; y += 500) { await p.mouse.wheel(0, 500); await p.waitForTimeout(150); }
+  await p.waitForFunction(() => !document.querySelector(".mini:not([data-state=ready])"), null, { timeout: 120000 });
+  assert.equal(await p.locator(`.mini[data-id="${FAILING}"]`).count(), 0, "failed card removed");
+  assert.equal(await p.locator(".mini").count(), FEATURED.length - 1);
+  const caps = await p.locator(".mini-cap").allTextContents();
+  assert.ok(caps.every((c) => /^(Up|Down|Little changed|Peak:|Low:|Latest:|Highest of)/.test(c)), caps.join(" | "));
+  assert.ok(new Set(rowCalls).size <= FEATURED.length, "at most one row request per card");
+  await p.evaluate(() => scrollTo(0, 0));
+  await shot(p, "after-home-1280");
+  await p.getByRole("button", { name: /Surprise me/ }).click();
+  await p.waitForURL(/#\/d\/d_[0-9a-f]{32}/);
+  const id = p.url().split("#/d/")[1];
+  assert.ok(FEATURED.some((f) => f.id === id) && id !== FAILING);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("home shelves: precomputed featured.json costs zero row requests", async () => {
+  const { summarize } = await import("../src/insights.js");
+  const { parseRows } = await import("../src/parse.js");
+  const cards = {};
+  for (const f of FEATURED) cards[f.id] = featuredFixture(f.id) ? summarize(parseRows(JSON.parse(fx(featuredFixture(f.id))))) : null;
+  const { p, ctx, errors } = await page(390);
+  await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ builtAt: "x", cards }) }));
+  await p.goto(BASE);
+  for (let y = 0; y < 6000; y += 600) { await p.mouse.wheel(0, 600); await p.waitForTimeout(100); }
+  await p.waitForFunction((n) => document.querySelectorAll(".mini[data-state=ready]").length === n && !document.querySelector(".mini:not([data-state=ready])"), FEATURED.length - 1, { timeout: 30000 });
+  assert.deepEqual(rowCalls, []);
+  await p.evaluate(() => scrollTo(0, 0));
+  await shot(p, "after-home-390");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("dataset page: provenance, citation, API panel, exports and compare", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.goto(BASE + "#/?all=1");
+  await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
+  await p.goto(BASE + "#/d/d_fx_resale_monthly");
+  await p.locator("svg.chart path").first().waitFor({ timeout: 15000 });
+  const prov = await p.locator("#prov").textContent();
+  assert.match(prov, /Housing & Development Board/);
+  assert.match(prov, /Rows1,128/);
+  assert.match(prov, /Singapore Open Data Licence v1\.0/);
+  assert.match(await p.locator("#cite").textContent(), /^Housing & Development Board\. \(2026\)\. Resale flat prices by flat type \(monthly, fixture\) \[Data set\]\. data\.gov\.sg\. Retrieved \w+ \d+, \d{4}, from https:\/\/data\.gov\.sg\/datasets\/d_fx_resale_monthly\/view$/);
+  assert.equal(await p.locator("#api-url").textContent(), "https://data.gov.sg/api/action/datastore_search?resource_id=d_fx_resale_monthly&limit=100");
+  const grab = async (name) => {
+    const [dl] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name, exact: true }).click()]);
+    const path = await dl.path();
+    return { name: dl.suggestedFilename(), body: readFileSync(path) };
+  };
+  const csv = await grab("Chart data (CSV)");
+  assert.equal(csv.name, "resale-flat-prices-by-flat-type-monthly-fixture-d_fx_resale_monthly-chart.csv");
+  assert.match(csv.body.toString(), /^Month,3 ROOM,4 ROOM,5 ROOM,EXECUTIVE\r\nJan 2019,/);
+  const rows = await grab("Loaded rows (CSV)");
+  assert.equal(rows.body.toString().split("\r\n").length - 2, 1128);
+  const svg = (await grab("SVG")).body.toString();
+  assert.match(svg, /^<\?xml/); assert.match(svg, /Source: Housing &amp; Development Board, data\.gov\.sg \(d_fx_resale_monthly\)/);
+  assert.ok(!/var\(--/.test(svg), "CSS variables resolved");
+  const png = (await grab("PNG")).body;
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  // Compare two columns: forces indexing, one axis.
+  await p.goto(BASE + "#/d/d_fx_resale_monthly?cmp=floor_area_sqm");
+  await p.getByText(/both are indexed so different units share one axis/).waitFor({ timeout: 15000 });
+  assert.deepEqual(await p.locator(".legend li").allTextContents(), ["Resale price", "Floor area sqm"]);
+  assert.ok(await p.locator("#c-idx").isChecked());
+  assert.match(await p.locator(".axis-title").textContent(), /^Index, first value = 100/);
+  await shot(p, "after-dataset-1280");
   assert.deepEqual(errors, []);
   await ctx.close();
 });
