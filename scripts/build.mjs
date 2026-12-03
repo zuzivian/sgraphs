@@ -1,10 +1,13 @@
-// Static build: copies the site into dist/ and (best effort) snapshots the dataset catalogue
-// to dist/catalog.json so visitors don't each page through the API. No dependencies.
-//   SKIP_SNAPSHOT=1 npm run build   -> skip the network step
+// Static build: copies the site into dist/, snapshots the dataset catalogue to dist/catalog.json
+// (so visitors never crawl it), and smoke-fetches a few real datasets to log their response shapes.
+// No dependencies. Environment knobs:
+//   SKIP_SNAPSHOT=1           skip all network steps (offline build)
+//   SNAPSHOT_MAX_MINUTES=40   time cap for the snapshot; on cap or failure a partial snapshot is written
+//   SMOKE_IDS=d_a,d_b,d_c     datasets to smoke-fetch (default: two known datasets + one from the snapshot)
+//   SKIP_SMOKE=1              skip the smoke-fetch step
 import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
-import { parseCatalogPage } from "../src/parse.js";
+import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable } from "../src/parse.js";
 import { UPSTREAM } from "../src/config.js";
-const CONFIG = { ...UPSTREAM, minIntervalMs: 2200 };
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -13,12 +16,19 @@ for (const f of ["index.html", "favicon.svg"]) cpSync(new URL(`../${f}`, import.
 cpSync(new URL("../src/", import.meta.url), new URL("src/", out), { recursive: true });
 console.log("copied site -> dist/");
 
-if (process.env.SKIP_SNAPSHOT) { console.log("SKIP_SNAPSHOT set; no catalogue snapshot"); process.exit(0); }
+if (process.env.SKIP_SNAPSHOT) { console.log("SKIP_SNAPSHOT set; no network steps"); process.exit(0); }
 
+const INTERVAL_MS = 2200; // stays under the unauthenticated limit (resets every 10 s)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let last = 0;
 async function get(url) {
-  for (let i = 0; i < 4; i++) {
-    const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+  for (let i = 0; i < 6; i++) {
+    const wait = last + INTERVAL_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    last = Date.now();
+    let res;
+    try { res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30000) }); }
+    catch (e) { if (i < 5) { await sleep(5000); continue; } throw e; }
     if (res.status === 429 || res.status >= 500) {
       const ra = Number(res.headers.get("Retry-After"));
       await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(60, ra) * 1000 : 11000 * (i + 1));
@@ -29,21 +39,66 @@ async function get(url) {
   }
   throw new Error(`gave up on ${url}`);
 }
+
+// ---------- 1. catalogue snapshot ----------
+const maxMinutes = process.env.SNAPSHOT_MAX_MINUTES ? Number(process.env.SNAPSHOT_MAX_MINUTES) : 40;
+const deadline = Date.now() + maxMinutes * 60 * 1000;
+const started = Date.now();
+const all = [];
+let pages = null, pagesFetched = 0, stopReason = "";
 try {
-  const deadline = Date.now() + 6 * 60 * 1000;
-  const first = parseCatalogPage(await get(`${CONFIG.catalogBase}/datasets?page=1`));
-  const all = [...first.datasets];
-  for (let p = 2; p <= first.pages; p++) {
-    if (Date.now() > deadline) throw new Error("snapshot took too long");
-    await sleep(CONFIG.minIntervalMs);
-    const page = parseCatalogPage(await get(`${CONFIG.catalogBase}/datasets?page=${p}`));
-    if (!page.datasets.length) break;
+  for (let p = 1; pages == null || p <= pages; p++) {
+    if (Date.now() > deadline) { stopReason = `time cap of ${maxMinutes} min`; break; }
+    const page = parseCatalogPage(await get(`${UPSTREAM.catalogBase}/datasets?page=${p}`));
+    pages = page.pages;
+    if (!page.datasets.length) { pages = p - 1; break; }
     all.push(...page.datasets);
-    process.stdout.write(`\rcatalogue page ${p}/${first.pages}`);
+    pagesFetched = p;
+    if (p === 1 || p % 25 === 0 || p === pages) console.log(`catalogue page ${p}/${pages} (${all.length} datasets, ${Math.round((Date.now() - started) / 1000)} s)`);
   }
-  const datasets = [...new Map(all.map((d) => [d.id, d])).values()];
-  writeFileSync(new URL("catalog.json", out), JSON.stringify({ fetchedAt: new Date().toISOString(), datasets }));
-  console.log(`\nwrote dist/catalog.json (${datasets.length} datasets)`);
 } catch (e) {
-  console.warn(`\ncatalogue snapshot skipped (${e.message}); the site will fetch it at runtime`);
+  stopReason = e.message;
+}
+const datasets = [...new Map(all.map((d) => [d.id, d])).values()];
+const complete = pages != null && pagesFetched >= pages && !stopReason;
+if (datasets.length) {
+  writeFileSync(new URL("catalog.json", out), JSON.stringify({ fetchedAt: new Date().toISOString(), complete, pages, pagesFetched, datasets }));
+  console.log(`wrote dist/catalog.json: ${datasets.length} datasets, ${pagesFetched}/${pages} pages, ${complete ? "COMPLETE" : `PARTIAL (${stopReason})`}, ${Math.round((Date.now() - started) / 1000)} s`);
+} else {
+  console.warn(`catalogue snapshot skipped (${stopReason || "no datasets"}); the site will load the first pages at runtime`);
+}
+
+// ---------- 2. smoke-fetch real datasets and log their shapes ----------
+if (!process.env.SKIP_SMOKE) {
+  const ids = (process.env.SMOKE_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!ids.length) {
+    // HDB resale flat prices (long, monthly) and HDB resale price index (quarterly), plus one from the snapshot.
+    ids.push("d_8b84c4ee58e3cfc0ece0d773c8ca6abc", "d_14f63e595975691e7c24a27ae4c07c79");
+    const csv = datasets.filter(isChartable);
+    const pick = csv[Math.floor(csv.length / 2)];
+    if (pick && !ids.includes(pick.id)) ids.push(pick.id);
+  }
+  const keysOf = (o) => (o && typeof o === "object" ? Object.keys(o).join(",") : typeof o);
+  for (const id of ids) {
+    console.log(`\n--- smoke ${id} ---`);
+    try {
+      const metaJson = await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`);
+      console.log(`metadata: top=[${keysOf(metaJson)}] data=[${keysOf(metaJson?.data)}]`);
+      const meta = parseDatasetMeta(metaJson, id);
+      console.log(`metadata parsed: ${meta ? `"${meta.name}" / ${meta.agency} / ${meta.format}` : "NULL (parser found no name)"}`);
+    } catch (e) { console.log(`metadata FAILED: ${e.message}`); }
+    try {
+      const rowsJson = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=50`);
+      const r = rowsJson?.result;
+      console.log(`datastore_search: top=[${keysOf(rowsJson)}] result=[${keysOf(r)}]`);
+      if (r) console.log(`fields=${JSON.stringify((r.fields || []).map((f) => `${f.id}:${f.type}`))} total=${r.total} first=${JSON.stringify(r.records?.[0])?.slice(0, 300)}`);
+      let { records, fields, total } = parseRows(rowsJson);
+      const wide = detectWide(fields);
+      if (wide) { records = wideToLong(records, wide); fields = ["period", "series", "value"]; }
+      const spec = inferSpec(records, fields);
+      const built = spec && buildSeries(records, spec);
+      console.log(`parsed: ${records.length}/${total} rows, fields=[${fields.join(",")}]${wide ? " (wide->long)" : ""}`);
+      console.log(`chart: ${spec ? `${spec.type} x=${spec.x} y=${spec.y} series=${spec.series || "-"} agg=${spec.agg} -> ${built.series.length} series, ${built.series[0]?.points.length ?? 0} points` : "CAN'T CHART (no numeric column)"}`);
+    } catch (e) { console.log(`datastore_search FAILED: ${e.message}`); }
+  }
 }

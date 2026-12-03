@@ -1,5 +1,5 @@
 import { CONFIG } from "./config.js";
-import { parseCatalogPage, parseRows } from "./parse.js";
+import { parseCatalogPage, parseRows, parseDatasetMeta } from "./parse.js";
 
 // ---------- small cache: memory first, then Web Storage (best effort) ----------
 // Catalogue -> localStorage with a TTL; rows -> sessionStorage (cleared with the tab).
@@ -7,6 +7,13 @@ const mem = new Map();
 const PREFIX = "sgraphs:v1:";
 const store = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
 
+/** Drop all cached data (memory and Web Storage). */
+export function clearCache() {
+  mem.clear();
+  for (const kind of ["local", "session"]) {
+    try { const st = store(kind); if (st) for (const k of Object.keys(st)) if (k.startsWith(PREFIX)) st.removeItem(k); } catch {}
+  }
+}
 function cacheGet(key, { kind = "local", ttl = Infinity } = {}) {
   if (mem.has(key)) return mem.get(key);
   try {
@@ -86,37 +93,69 @@ export function retryAfterMs(header, attempt = 0, now = Date.now()) {
 // ---------- catalogue ----------
 
 /**
- * Load the full dataset catalogue. Order: memory/localStorage cache -> static snapshot -> live API (paged).
- * onProgress({ datasets, page, pages }) is called as pages arrive so the UI can render early.
+ * Load the dataset catalogue WITHOUT crawling it. Order:
+ *   1. memory/localStorage cache (24 h)
+ *   2. the build-time snapshot ./catalog.json (complete or partial)
+ *   3. only the first `CONFIG.initialPages` live pages
+ * Returns { datasets, source, fetchedAt, pages, nextPage } where nextPage is the next live page
+ * to fetch with loadMoreCatalog(), or null when the catalogue is complete.
  */
 export async function loadCatalog({ signal, onProgress } = {}) {
   const cached = cacheGet("catalog", { ttl: CONFIG.catalogTtlMs });
-  if (cached) return { datasets: cached.datasets, source: "cache", fetchedAt: cached.fetchedAt };
+  if (cached?.datasets?.length) return { ...cached, source: "cache" };
 
   try {
     const res = await fetch(CONFIG.snapshotUrl, { signal });
     if (res.ok) {
       const snap = await res.json();
       if (Array.isArray(snap.datasets) && snap.datasets.length) {
-        cacheSet("catalog", snap);
-        return { datasets: snap.datasets, source: "snapshot", fetchedAt: snap.fetchedAt };
+        const value = {
+          datasets: snap.datasets,
+          fetchedAt: snap.fetchedAt,
+          pages: snap.pages ?? null,
+          nextPage: snap.complete === false && snap.pagesFetched ? snap.pagesFetched + 1 : null,
+        };
+        cacheSet("catalog", value, { maxBytes: 4_000_000 });
+        return { ...value, source: "snapshot" };
       }
     }
   } catch (e) { if (e.name === "AbortError") throw e; }
 
-  const all = [];
-  const first = parseCatalogPage(await getJSON(`${CONFIG.catalogBase}/datasets?page=1`, { signal }));
-  all.push(...first.datasets);
-  onProgress?.({ datasets: all.slice(), page: 1, pages: first.pages });
-  for (let page = 2; page <= first.pages; page++) {
-    const next = parseCatalogPage(await getJSON(`${CONFIG.catalogBase}/datasets?page=${page}`, { signal }));
-    if (!next.datasets.length) break;
-    all.push(...next.datasets);
-    onProgress?.({ datasets: all.slice(), page, pages: first.pages });
-  }
-  const value = { datasets: dedupe(all), fetchedAt: new Date().toISOString() };
-  cacheSet("catalog", value, { maxBytes: 4_000_000 });
+  const value = await fetchCatalogPages({ datasets: [], nextPage: 1 }, CONFIG.initialPages, { signal, onProgress });
   return { ...value, source: "live" };
+}
+
+/** Fetch `count` more live pages onto a partial catalogue; returns the updated catalogue. */
+export async function loadMoreCatalog(current, { signal, onProgress, count = CONFIG.morePages } = {}) {
+  if (!current.nextPage) return current;
+  return fetchCatalogPages(current, count, { signal, onProgress });
+}
+
+async function fetchCatalogPages(current, count, { signal, onProgress }) {
+  const all = current.datasets.slice();
+  let pages = current.pages ?? null;
+  let page = current.nextPage;
+  const stop = page + count;
+  for (; page < stop && (pages == null || page <= pages); page++) {
+    const next = parseCatalogPage(await getJSON(`${CONFIG.catalogBase}/datasets?page=${page}`, { signal }));
+    pages = next.pages;
+    if (!next.datasets.length) { pages = page - 1; break; }
+    all.push(...next.datasets);
+    onProgress?.({ datasets: dedupe(all), page, pages });
+  }
+  const value = { datasets: dedupe(all), fetchedAt: new Date().toISOString(), pages, nextPage: pages != null && page <= pages ? page : null };
+  cacheSet("catalog", value, { maxBytes: 4_000_000 });
+  return value;
+}
+
+/** Look up one dataset by id (for deep links to datasets not in the loaded catalogue). */
+export async function loadDatasetMeta(id, { signal } = {}) {
+  const key = "meta:" + id;
+  const cached = cacheGet(key, { kind: "session" });
+  if (cached) return cached;
+  const meta = parseDatasetMeta(await getJSON(`${CONFIG.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`, { signal }), id);
+  if (meta) cacheSet(key, meta, { kind: "session" });
+  return meta;
 }
 const dedupe = (list) => [...new Map(list.map((d) => [d.id, d])).values()];
 

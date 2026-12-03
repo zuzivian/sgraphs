@@ -28,10 +28,28 @@ every data.gov.sg request is answered from `tests/fixtures/`.
 `npm run build` writes a self-contained static site to **`dist/`**. Host that folder
 anywhere static. There's no server code, no environment variables and no secrets.
 
-During the build, `scripts/build.mjs` also tries to snapshot the dataset catalogue
-into `dist/catalog.json`, so visitors don't each page through the catalogue API. If the
-API is unreachable the build still succeeds and the site fetches the catalogue at
-runtime. Set `SKIP_SNAPSHOT=1` to skip that step.
+The build does two network steps, and neither fails the build:
+
+1. **Catalogue snapshot.** It pages through the whole catalogue (561 pages as of Dec 2026,
+   one request every 2.2 s, about 21 min) into `dist/catalog.json`. This is the site's primary
+   catalogue source. If it hits the time cap or an error, it writes a **partial** snapshot
+   (`complete: false`, `pagesFetched`), and the site resumes from there on demand.
+2. **Smoke fetch.** It fetches the metadata and the first 50 rows for 3 real datasets, then
+   logs the raw response keys, what the parsers made of them and the chart they would draw.
+   Read the build log to confirm the live response shapes.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `SKIP_SNAPSHOT=1` | unset | Skip both network steps (offline build) |
+| `SNAPSHOT_MAX_MINUTES` | `40` | Time cap for the snapshot |
+| `SMOKE_IDS` | two HDB datasets + one from the snapshot | Comma-separated dataset ids to smoke-fetch |
+| `SKIP_SMOKE=1` | unset | Skip the smoke fetch |
+
+**At runtime the site never crawls the catalogue.** It uses, in order: the cached catalogue, then
+`catalog.json`, then only the first 3 live pages. When the catalogue is partial, the page says
+how much is loaded and offers **Load more datasets** (3 pages per click). Search covers only
+what's loaded. A shared link to a dataset that isn't loaded looks it up by id
+(`/datasets/<id>/metadata`).
 
 ## How it works
 
@@ -46,6 +64,7 @@ runtime. Set `SKIP_SNAPSHOT=1` to skip that step.
 **APIs used** (see the [data.gov.sg developer guide](https://guide.data.gov.sg/developer-guide/dataset-apis)):
 
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets?page=N`: list all datasets
+- `GET https://api-production.data.gov.sg/v2/public/api/datasets/<id>/metadata`: one dataset, for deep links
 - `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>`: rows (at most 4 pages, i.e. 10,000 rows)
 - The CSV link goes to the dataset's official page (`https://data.gov.sg/datasets/<id>/view`),
   because the download API returns signed URLs that expire after an hour.
@@ -67,7 +86,8 @@ in `src/config.js`). The host **must** rewrite them 1:1, preserving the query st
 | `/api/dgs/catalog/:path*` | `https://api-production.data.gov.sg/v2/public/api/:path*` |
 | `/api/dgs/action/:path*` | `https://data.gov.sg/api/action/:path*` |
 
-Only these two upstream requests are made: `…/v2/public/api/datasets?page=N` and
+Only these upstream requests are made: `…/v2/public/api/datasets?page=N`,
+`…/v2/public/api/datasets/<id>/metadata` and
 `…/api/action/datastore_search?resource_id=…&limit=…&offset=…`. Everywhere else
 (local dev, previews), the browser calls the upstreams directly. The build-time snapshot
 always calls the upstreams directly from Node.

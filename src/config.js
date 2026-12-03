@@ -2,6 +2,7 @@
 //
 // Upstreams the app needs (the build-time snapshot always calls these directly):
 //   GET https://api-production.data.gov.sg/v2/public/api/datasets?page=N
+//   GET https://api-production.data.gov.sg/v2/public/api/datasets/<id>/metadata
 //   GET https://data.gov.sg/api/action/datastore_search?resource_id=<id>&limit=<n>&offset=<n>
 //
 // On the production host the browser calls same-origin proxy paths instead, which a
@@ -31,4 +32,7 @@ export const CONFIG = {
   rowsPageSize: 2500,
   maxRows: 10000,
   catalogTtlMs: 24 * 60 * 60 * 1000,
+  // Without a snapshot, never crawl the catalogue: load this many pages, then "Load more".
+  initialPages: 3,
+  morePages: 3,
 };
