@@ -138,6 +138,42 @@ test("on the production host the app calls same-origin /api/dgs/ paths", async (
   await ctx.close();
 });
 
+test("partial snapshot: no crawl on load, honest status, Load more appends pages", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const p = await ctx.newPage();
+  const apiCalls = [];
+  const snap = JSON.parse(fx("catalog-page-1.json")).data.datasets.map((d) => ({ id: d.datasetId, name: d.name, agency: d.managedByAgencyName, format: d.format, updated: d.lastUpdatedAt }));
+  await p.route("**/catalog.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ fetchedAt: "2026-12-03T00:00:00Z", complete: false, pages: 561, pagesFetched: 146, datasets: snap }) }));
+  await p.route("https://api-production.data.gov.sg/**", (r) => {
+    const u = new URL(r.request().url()); apiCalls.push(u.pathname + u.search);
+    const n = Number(u.searchParams.get("page"));
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ code: 0, data: { pages: 561, datasets: [{ datasetId: `d_live_${n}`, name: `Live page ${n} dataset`, managedByAgencyName: "Live Agency", format: "CSV" }] } }) });
+  });
+  await p.goto(BASE);
+  await p.getByText(/loaded so far \(catalogue page 146 of 561\)/).waitFor({ timeout: 15000 });
+  await p.waitForTimeout(500);
+  assert.deepEqual(apiCalls, [], "no catalogue requests on load");
+  await p.getByRole("button", { name: "Load more datasets" }).click();
+  await p.getByText(/catalogue page 149 of 561/).waitFor({ timeout: 20000 });
+  assert.deepEqual(apiCalls, ["/v2/public/api/datasets?page=147", "/v2/public/api/datasets?page=148", "/v2/public/api/datasets?page=149"]);
+  await p.getByLabel("Search datasets and agencies").fill("live page 148");
+  await p.waitForFunction(() => document.querySelectorAll(".results .card").length === 1);
+  await ctx.close();
+});
+
+test("deep link to a dataset outside the loaded catalogue looks it up by id", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.route("https://api-production.data.gov.sg/v2/public/api/datasets/*/metadata", (r) =>
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ code: 0, data: { datasetId: "d_fx_unlisted", name: "Unlisted dataset (fixture)", managedByAgencyName: "Some Agency", format: "CSV" } }) }));
+  await p.route("https://data.gov.sg/api/action/**", (r) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: fx("rows-d_fx_bus_stops.json") }));
+  await p.goto(BASE + "#/d/d_fx_unlisted");
+  await p.locator("#ds-title").getByText("Unlisted dataset (fixture)").waitFor({ timeout: 20000 });
+  assert.equal(await p.locator(".eyebrow").textContent(), "Some Agency");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("footer carries the licence notice", async () => {
   const { p, ctx } = await page(1280);
   await p.goto(BASE);

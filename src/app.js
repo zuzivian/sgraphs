@@ -1,5 +1,5 @@
 import { CONFIG } from "./config.js";
-import { loadCatalog, loadRows } from "./api.js";
+import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta } from "./api.js";
 import {
   isChartable, buildIndex, search, inferSpec, buildSeries, detectWide, wideToLong,
   humanize, guessUnit, formatNumber, formatPeriod, profileColumns,
@@ -24,17 +24,29 @@ function setCatalog(list) {
 async function initCatalog() {
   state.loading = true; state.error = null; refreshHome();
   try {
-    const res = await loadCatalog({
-      signal: catalogCtl.signal,
-      onProgress: ({ datasets, page, pages }) => { setCatalog(datasets); state.progress = { page, pages }; refreshHome(); syncTitle(); },
-    });
-    setCatalog(res.datasets);
-    state.fetchedAt = res.fetchedAt;
-    state.loading = false; state.progress = null;
+    const res = await loadCatalog({ signal: catalogCtl.signal, onProgress: progress });
+    applyCatalog(res);
   } catch (e) {
     if (e.name === "AbortError") return;
     state.loading = false; state.error = e.message;
   }
+  refreshHome();
+  syncTitle();
+}
+function progress({ datasets, page, pages }) {
+  setCatalog(datasets); state.progress = { page, pages }; refreshHome(); syncTitle();
+}
+function applyCatalog(res) {
+  state.catalog = res;
+  setCatalog(res.datasets);
+  state.fetchedAt = res.fetchedAt;
+  state.loading = false; state.progress = null;
+}
+async function loadMore() {
+  if (state.loading || !state.catalog?.nextPage) return;
+  state.loading = true; state.error = null; refreshHome();
+  try { applyCatalog(await loadMoreCatalog(state.catalog, { signal: catalogCtl.signal, onProgress: progress })); }
+  catch (e) { if (e.name === "AbortError") return; state.loading = false; state.error = e.message; }
   refreshHome();
   syncTitle();
 }
@@ -145,6 +157,12 @@ function refreshHome() {
     $("#retry").onclick = () => initCatalog();
   } else if (state.loading) {
     status.innerHTML = `<span class="spinner" aria-hidden="true"></span> Loading the catalogue${state.progress ? ` · page ${state.progress.page} of ${state.progress.pages}` : "…"}${state.datasets.length ? ` · ${state.datasets.length} datasets so far` : ""}`;
+  } else if (state.catalog?.nextPage) {
+    // Partial catalogue: say so plainly and let people fetch more on demand.
+    const c = state.catalog;
+    status.innerHTML = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets loaded so far${c.pages ? ` (catalogue page ${c.nextPage - 1} of ${c.pages})` : ""}. Search only covers what's loaded.
+      <button type="button" class="btn" id="more">Load more datasets</button>${state.error ? ` <span class="err">${esc(state.error)}</span>` : ""}`;
+    $("#more").onclick = loadMore;
   } else {
     status.textContent = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.`;
   }
@@ -220,6 +238,14 @@ async function renderDataset(r) {
   }
   if (ctl.signal.aborted) return;
   syncTitle();
+  // Deep link to a dataset the loaded catalogue doesn't have: look it up by id (one request).
+  if (!state.byId.get(r.id) && !$("#ds-title")?.dataset.filled) {
+    loadDatasetMeta(r.id, { signal: ctl.signal }).then((m) => {
+      if (!m || ctl.signal.aborted || !$("#ds-title") || $("#ds-title").dataset.filled) return;
+      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
+      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
+    }).catch(() => {});
+  }
 
   // Reshape wide (period-as-column) tables into long form.
   let records = data.records, fields = data.fields;

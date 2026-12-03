@@ -20,6 +20,28 @@ export function parseCatalogPage(json) {
   return { datasets, pages: Number(json.data.pages) || 1 };
 }
 
+/**
+ * Normalise GET /v2/public/api/datasets/{id}/metadata. The response schema isn't fully documented,
+ * so read the common field names defensively; returns null when nothing usable is present.
+ */
+export function parseDatasetMeta(json, id) {
+  const d = json && json.code === 0 && json.data ? json.data : null;
+  if (!d || typeof d !== "object") return null;
+  const name = d.name || d.datasetName || d.title;
+  if (!name) return null;
+  const agency = d.managedByAgencyName || d.managedBy || d.agencyName || d.agency || (d.owner && d.owner.name) || "";
+  return {
+    id: String(d.datasetId || id),
+    name: String(name).trim(),
+    agency: String(typeof agency === "string" ? agency : "").trim() || "Unknown agency",
+    format: String(d.format || "").toUpperCase(),
+    updated: d.lastUpdatedAt || d.lastUpdated || null,
+    coverageStart: d.coverageStart || null,
+    coverageEnd: d.coverageEnd || null,
+    description: typeof d.description === "string" ? d.description.trim() : "",
+  };
+}
+
 /** Only tabular datasets can be charted. */
 export const isChartable = (d) => d.format === "CSV" || d.format === "";
 
