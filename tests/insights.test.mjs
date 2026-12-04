@@ -216,7 +216,7 @@ test("HDB shape without a hint skips mostly-blank flat types; national row wins 
   assert.notEqual(s.seriesName.split(" · ")[0], "1-ROOM");
   assert.notEqual(s.seriesName.split(" · ")[0], "2-ROOM");
   const n = summarize(hdbMedian({ national: true }), { prefer: /4.?room/i });
-  assert.equal(n.seriesName, "4-ROOM · SINGAPORE");
+  assert.equal(n.seriesName, "4-ROOM · SINGAPORE", "the source's own spelling");
 });
 test("transaction-level rows are not described as a median across towns", () => {
   const s = summarize(fx("rows-d_fx_resale_monthly.json"));
@@ -236,4 +236,40 @@ test("units from labels are shortened (°C, mm, % of GDP) and kept out of rates'
     [1990, 1991, 1992].map((y) => ({ year: String(y), level_1: "Total Rainfall (Millimetre)", value: "2100" }))), fields: ["year", "level_1", "value"], total: 6 }, { prefer: /temperature/i });
   assert.equal(s.unit, "°C");
   assert.equal(caption(s, "auto").text, "Peak: 1992 (31.2°C)");
+});
+
+// ---- third live round ----
+test("towns spelled differently across years are counted once (26, not 52)", () => {
+  const recs = [];
+  const towns = ["ANG MO KIO", "BEDOK", "PUNGGOL"];
+  for (let y = 2010; y <= 2020; y++) for (let q = 1; q <= 4; q++) for (const t of towns) {
+    const name = y < 2015 ? t : t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()); // era-specific spelling
+    recs.push({ quarter: `${y}-Q${q}`, town: ` ${name} `, flat_type: "4-RM", median_rent: String(2000 + y * 10 + towns.indexOf(t) * 100) });
+  }
+  const s = summarize({ records: recs, fields: ["quarter", "town", "flat_type", "median_rent"], total: recs.length });
+  assert.equal(s.seriesName, "median across 3 towns");
+});
+test("rent spelling: the 4-room hint matches HDB's '4-RM' and the median label is applied", async () => {
+  const { FEATURED } = await import("../src/featured.js");
+  const rent = FEATURED.find((f) => f.id === "d_23000a00c52996c55106084ed0339566");
+  assert.ok(rent.prefer.test("4-RM") && rent.prefer.test("4-ROOM") && rent.prefer.test("4-room") && !rent.prefer.test("14-RM"));
+  const recs = [];
+  for (let y = 2018; y <= 2024; y++) for (let q = 1; q <= 4; q++) for (const t of ["BEDOK", "TAMPINES"]) for (const ft of ["1-RM", "2-RM", "3-RM", "4-RM", "5-RM"]) {
+    const blank = ft === "1-RM" || (ft === "2-RM" && q !== 1);
+    recs.push({ quarter: `${y}-Q${q}`, town: t, flat_type: ft, median_rent: blank ? (q % 2 ? "na" : "-") : String(1500 + ["3-RM", "4-RM", "5-RM"].indexOf(ft) * 400 + (y - 2018) * 120) });
+  }
+  const s = summarize({ records: recs, fields: ["quarter", "town", "flat_type", "median_rent"], total: recs.length }, { prefer: rent.prefer, unit: rent.unit });
+  assert.equal(s.seriesName, "4-RM · median across 2 towns");
+  assert.match(caption(s, "auto").text, /^Up \d+(\.\d)?%, 2018 to 2024 \(yearly average\)$/);
+});
+test("wide tables whose labels carry no unit still get one from the measure's name", () => {
+  // Live label: "Air Temperature Means Daily Maximum" with no "(Degree Celsius)".
+  const w = { DataSeries: "Air Temperature Means Daily Maximum", "1983": "34.4", "1984": "32.1", "1985": "31.9" };
+  const r = { DataSeries: "Total Rainfall", "1983": "2100.5", "1984": "1900.2", "1985": "2300.1" };
+  const s = summarize({ records: [w, r], fields: ["DataSeries", "1985", "1984", "1983"], total: 2 }, { prefer: /temperature/i });
+  assert.equal(s.seriesName, "Air Temperature Means Daily Maximum");
+  assert.equal(s.unit, "°C");
+  assert.equal(caption(s, "peak").text, "Peak: 1983 (34.4°C)");
+  const rain = summarize({ records: [w, r], fields: ["DataSeries", "1985", "1984", "1983"], total: 2 }, { prefer: /rainfall/i });
+  assert.equal(caption(rain, "peak").text, "Peak: 1985 (2,300.1 mm)");
 });

@@ -16,8 +16,8 @@ export const TOPICS = [
 
 export const FEATURED = [
   { id: "d_14f63e595975691e7c24a27ae4c07c79", topic: "housing", title: "HDB resale price index", caption: "change" },
-  { id: "d_b51323a474ba789fb4cc3db58a3116d4", topic: "housing", title: "Median resale prices by town", caption: "auto", prefer: /4.?room/i, unit: "S$" },
-  { id: "d_23000a00c52996c55106084ed0339566", topic: "housing", title: "Median rent by town", caption: "auto", prefer: /4.?room/i, unit: "S$" },
+  { id: "d_b51323a474ba789fb4cc3db58a3116d4", topic: "housing", title: "Median resale prices by town", caption: "auto", prefer: /\b4.?(room|rm)\b/i, unit: "S$" },
+  { id: "d_23000a00c52996c55106084ed0339566", topic: "housing", title: "Median rent by town", caption: "auto", prefer: /\b4.?(room|rm)\b/i, unit: "S$" },
 
   { id: "d_b16d06b83473fdfcc92ed9d37b66ba58", topic: "climate", title: "Monthly rainfall at Changi", caption: "peak" },
   { id: "d_134857f63c76d227b6fa045f31ce59c1", topic: "climate", title: "Rain days per month", caption: "peak" },
