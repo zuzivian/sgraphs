@@ -725,6 +725,21 @@ test("surprise me: lands on a long-running, non-deprecated chartable dataset", a
   await ctx.close();
 });
 
+test("story women-at-work: missing survey years are hatched gaps, named in the caveats", async () => {
+  const { buildLfpr } = await import("../src/storydata.js");
+  const { lfprTable } = await import("./fixtures/story-tables.mjs");
+  const body = JSON.stringify({ ...buildLfpr(lfprTable({ skipYears: [1996, 2001, 2002] })), sources: [], builtAt: "2026-12-04T00:00:00Z" });
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: [] });
+  await p.route("**/stories/women-at-work.json", (r) => r.fulfill({ contentType: "application/json", body }));
+  await p.goto(BASE + "#/story/women-at-work");
+  await p.locator(".pyr-bar").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".time-strip .gap").count(), 2, "1996, and 2001–2002");
+  assert.match(await p.locator("#story-caveats").textContent(), /No figures for 1996, 2001, 2002/);
+  assert.match(await p.locator("#story-narrative").textContent(), /Overall, women's participation went from/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("footer carries the licence notice", async () => {
   const { p, ctx } = await page(1280);
   await p.goto(BASE);

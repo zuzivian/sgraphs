@@ -538,6 +538,38 @@ export function buildCoe(rows, { from = 2002 } = {}) {
 
 // ---------- story 6: port and airport throughput ----------
 const unitIn = (label) => (String(label).match(/\(([^)]+)\)\s*$/) || [])[1] || "";
+/**
+ * Unit of measure from a dataset's metadata (v2 /metadata): any "unit…" field under
+ * columnMetadata (e.g. metaMapping.<col>.unitOfMeasure), else a unit stated in the description.
+ * Returns "" when the metadata says nothing. Pure; exported for tests.
+ */
+export function unitFromMeta(json) {
+  const d = json?.data || json || {};
+  const found = [];
+  const walk = (o, depth) => {
+    if (!o || typeof o !== "object" || depth > 5) return;
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v === "string" && /unit/i.test(k) && v.trim() && !/^(na|n\/a|-|none)$/i.test(v.trim())) found.push(v.trim());
+      else if (typeof v === "object") walk(v, depth + 1);
+    }
+  };
+  walk(d.columnMetadata, 0);
+  if (found.length) return found.sort((a, b) => b.length - a.length)[0];
+  const m = String(d.description || "").match(/\b(?:in|unit(?:s)?(?: of measure)?:?)\s+((?:thousand|'000|million)\s+[\w-]+(?:\s+[\w-]+){0,3})/i);
+  return m ? m[1] : "";
+}
+/**
+ * Container throughput unit: the series label, then the metadata; if neither states one and the
+ * monthly values are in the thousands (Singapore handles tens of millions of TEU a year, so a
+ * monthly figure near 3,000 can only be thousands), "'000 TEU", flagged as inferred.
+ */
+export function containerUnit(label, metaUnit, values) {
+  const norm = (u) => (/thousand|'000|000s/i.test(u) && /teu|twenty/i.test(u) ? "'000 TEU" : /million/i.test(u) && /teu|twenty/i.test(u) ? "million TEU" : u);
+  const stated = unitIn(label) || metaUnit;
+  if (stated) return { unit: norm(stated), inferred: false, stated };
+  const v = values.filter((x) => x != null).sort((a, b) => a - b), med = v[Math.floor(v.length / 2)] ?? 0;
+  return med > 0 && med < 1e5 ? { unit: "'000 TEU", inferred: true, stated: "" } : { unit: "TEU", inferred: false, stated: "" };
+}
 /** Pick one series from a SingStat-style table: first label matching each pattern in turn. */
 export function pickSeries(table, patterns) {
   const keys = [...table.series.keys()];
@@ -548,7 +580,7 @@ export function pickSeries(table, patterns) {
  * "Ships and planes": container throughput and Changi passenger movements, monthly, as two
  * small-multiple panels with their own axes (never one axis), 2000 onwards.
  */
-export function buildThroughput(portRows, airRows, { from = 2000 } = {}) {
+export function buildThroughput(portRows, airRows, { from = 2000, meta = {} } = {}) {
   const P = seriesTable(portRows), A = seriesTable(airRows);
   if (P.grain !== "month" || A.grain !== "month") throw new Error(`expected monthly series (got ${P.grain}, ${A.grain})`);
   const port = pickSeries(P, [/total.*container/i, /container.*throughput/i, /container/i]);
@@ -557,8 +589,9 @@ export function buildThroughput(portRows, airRows, { from = 2000 } = {}) {
   const months = monthRange([...port.s.keys(), ...air.s.keys()].filter((t) => t >= fromT));
   const periods = months.map((t) => formatPeriod(t, "month"));
   const mk = (x) => months.map((t) => x.s.get(t) ?? null);
-  const portUnit = unitIn(port.label) || "TEU", airUnit = unitIn(air.label) || "passengers";
   const pv = mk(port), av = mk(air);
+  const pu = containerUnit(port.label, meta.port || "", pv);
+  const portUnit = pu.unit, airUnit = unitIn(air.label) || meta.air || "passengers";
   const yr = (i) => new Date(months[i]).getUTCFullYear();
   const factsFor = (vals) => {
     const idx = vals.map((v, i) => [v, i]).filter(([v]) => v != null);
@@ -576,12 +609,18 @@ export function buildThroughput(portRows, airRows, { from = 2000 } = {}) {
       { id: "port", label: "Container throughput, Port of Singapore, per month", unit: portUnit, series: [{ id: "port", label: "Containers", values: pv }] },
       { id: "air", label: "Passengers through Changi Airport, per month", unit: airUnit, series: [{ id: "air", label: "Passengers", values: av }] },
     ],
-    facts: { from: periods[0], to: periods.at(-1), port: factsFor(pv), air: factsFor(av), units: { port: portUnit, air: airUnit } },
+    facts: { from: periods[0], to: periods.at(-1), port: factsFor(pv), air: factsFor(av), units: { port: portUnit, air: airUnit, portInferred: pu.inferred, portStated: pu.stated } },
     stats: { periods: periods.length, entities: 2, series: { port: port.label, air: air.label } },
   };
 }
 
 // ---------- story 7: labour-force participation by age and sex ----------
+/** Years between the first and last kept year that have no frame (no survey, or a band missing). */
+export function missingYears(kept) {
+  const ys = kept.map((t) => new Date(t).getUTCFullYear()), have = new Set(ys), out = [];
+  for (let y = ys[0]; y <= ys.at(-1); y++) if (!have.has(y)) out.push(y);
+  return out;
+}
 /** "Women at work": resident labour-force participation rate by age band and sex, per year. */
 export function buildLfpr(rows) {
   const { series, grain } = seriesTable(rows);
@@ -591,6 +630,8 @@ export function buildLfpr(rows) {
     const l = label.toLowerCase();
     const sex = /\b(females?|women)\b/.test(l) ? "F" : /\b(males?|men)\b/.test(l) ? "M" : null;
     if (!sex) continue;
+    // Overall rate rows: "15 & Over", "15 Years And Over", "Total", "All Ages".
+    if (/\b(total|all ages|overall)\b/.test(l) && !/\d+\s*(?:-|to)\s*\d+/.test(l)) { overall[sex] ??= s; continue; }
     let m, lo, hi;
     if ((m = l.match(/(\d+)\s*(?:-|to)\s*(\d+)/))) { lo = +m[1]; hi = +m[2]; }
     else if ((m = l.match(/(\d+)\s*(?:years?\s*)?(?:&|and)\s*(?:over|above)|(\d+)\s*\+/))) { lo = +(m[1] || m[2]); hi = Infinity; }
@@ -617,7 +658,7 @@ export function buildLfpr(rows) {
   return {
     slug: "women-at-work", kind: "pyramid", periods, bands: bandLabels, values,
     value: { label: "Labour-force participation rate", unit: "%" },
-    facts: { first: periods[0], last: periods[last], biggestRise: change[0], overall: { women: [ov("F", 0), ov("F", last)], men: [ov("M", 0), ov("M", last)] }, band2529: bandLabels.indexOf("25–29") >= 0 ? [at(bandLabels.indexOf("25–29"), 0), at(bandLabels.indexOf("25–29"), last)] : null },
-    stats: { periods: periods.length, entities: bandLabels.length, seriesUsed: used.length, skippedYears: skipped },
+    facts: { first: periods[0], last: periods[last], missingYears: missingYears(kept), biggestRise: change[0], overall: { women: [ov("F", 0), ov("F", last)], men: [ov("M", 0), ov("M", last)] }, band2529: bandLabels.indexOf("25–29") >= 0 ? [at(bandLabels.indexOf("25–29"), 0), at(bandLabels.indexOf("25–29"), last)] : null },
+    stats: { periods: periods.length, entities: bandLabels.length, seriesUsed: used.length, skippedYears: skipped, seriesNames: [...series.keys()], overallFound: { women: Boolean(overall.F), men: Boolean(overall.M) } },
   };
 }

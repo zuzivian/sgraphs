@@ -18,7 +18,7 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
@@ -384,7 +384,12 @@ if (!process.env.SKIP_STORIES) {
       const port = findByTitle(datasets, [/^container throughput monthly$/, /container throughput.*monthly/, /container throughput/], { near: /container/ });
       const air = findByTitle(datasets, [/civil aircraft.*passengers.*changi.*monthly/, /changi airport.*monthly/, /air passenger.*changi/, /changi/], { near: /changi|air passenger|aircraft/ });
       log(`sources: ${port.id} "${port.name}" + ${air.id} "${air.name}"`);
-      const story = buildThroughput(await fetchAllRows(port.id), await fetchAllRows(air.id));
+      // Units: from the series label, else the dataset metadata (2 requests), else inferred + caveated.
+      const metaUnit = async (id) => { try { const j = await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`); log(`metadata ${id}: columnMetadata=${JSON.stringify(j?.data?.columnMetadata ?? null).slice(0, 400)}`); return unitFromMeta(j); } catch (e) { log(`metadata ${id} FAILED: ${e.message}`); return ""; } };
+      const meta = { port: await metaUnit(port.id), air: await metaUnit(air.id) };
+      log(`units from metadata: port="${meta.port}" air="${meta.air}"`);
+      const story = buildThroughput(await fetchAllRows(port.id), await fetchAllRows(air.id), { meta });
+      log(`units used: port="${story.facts.units.port}"${story.facts.units.portInferred ? " (inferred from magnitude)" : ""} air="${story.facts.units.air}"`);
       story.sources = [port, air];
       log(`series: port="${story.stats.series.port}" air="${story.stats.series.air}"`);
       return story;
@@ -394,7 +399,8 @@ if (!process.env.SKIP_STORIES) {
       log(`source: ${src.id} "${src.name}"`);
       const story = buildLfpr(await fetchAllRows(src.id));
       story.sources = [src];
-      log(`bands: ${story.bands.join(", ")}; series used: ${story.stats.seriesUsed}${story.stats.skippedYears.length ? `; years skipped: ${story.stats.skippedYears.join(", ")}` : ""}`);
+      log(`bands: ${story.bands.join(", ")}; series used: ${story.stats.seriesUsed}${story.stats.skippedYears.length ? `; years skipped: ${story.stats.skippedYears.join(", ")}` : ""}; missing years: ${story.facts.missingYears.join(", ") || "none"}`);
+      log(`overall rate rows found: women=${story.stats.overallFound.women} men=${story.stats.overallFound.men}; all series: ${story.stats.seriesNames.join(" | ")}`);
       return story;
     },
   };

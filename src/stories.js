@@ -111,7 +111,7 @@ export const STORIES = [
     slug: "coe",
     title: "The price of a car licence",
     kicker: "Transport",
-    teaser: "Monthly COE premiums by category since 2002, with the quota of certificates underneath.",
+    teaser: "Monthly COE premiums by category, with the quota of certificates underneath.",
     entityLabel: "Category",
     entityPlural: "categories",
     narrative: (f) => f && [
@@ -122,11 +122,12 @@ export const STORIES = [
       f.quota ? `The lower panel is the quota: how many certificates were offered each month, from ${formatNumber(f.quota.min)} to ${formatNumber(f.quota.max)}. It has its own axis.` : "",
       `Fewer certificates and higher premiums often go together, but car prices, demand and the economy move premiums too; the chart doesn't separate those effects.`,
     ].filter(Boolean),
-    caveats: () => [
+    caveats: (f) => [
+      f ? `The source table starts in ${f.from}, so earlier years aren't shown.` : "",
       "Category rules have changed over the years (for example, the engine power limits for Cat A), so a category is not exactly the same vehicles across the whole period.",
       "Cat C is goods vehicles and buses, Cat D motorcycles, Cat E open to any vehicle except motorcycles.",
       "Premiums are not adjusted for inflation.",
-    ],
+    ].filter(Boolean),
     sources: [],
   },
   {
@@ -145,10 +146,11 @@ export const STORIES = [
       `Both busiest months on record: containers in ${f.port.peak.at}, passengers in ${f.air.peak.at}.`,
       `Seeing the two side by side shows when each fell and recovered; it doesn't show why, or that one affected the other.`,
     ],
-    caveats: () => [
+    caveats: (f) => [
+      f?.units.portInferred ? "The container table doesn't state its unit; its monthly values (a few thousand) only make sense as thousands of TEU, since Singapore handles tens of millions of TEU a year, so the axis is labelled '000 TEU." : f?.units.portStated ? `Container throughput unit as published: ${f.units.portStated}.` : "",
       "Container throughput is counted in twenty-foot equivalent units and includes transhipment (boxes moved from ship to ship), so it reflects regional trade, not only Singapore's own.",
       "Passenger counts are as published for Changi Airport (arrivals, departures and transit).",
-    ],
+    ].filter(Boolean),
     sources: [],
   },
   {
@@ -165,11 +167,12 @@ export const STORIES = [
       `The biggest rise for women was at ages ${f.biggestRise.band}: up ${f.biggestRise.women.toFixed(1)} percentage points between ${f.first} and ${f.last}.`,
       f.band2529 ? `At ages 25–29: women ${f.band2529[0].women.toFixed(1)}% and men ${f.band2529[0].men.toFixed(1)}% in ${f.first}; women ${f.band2529[1].women.toFixed(1)}% and men ${f.band2529[1].men.toFixed(1)}% in ${f.last}.` : "",
     ].filter(Boolean),
-    caveats: () => [
+    caveats: (f) => [
+      f?.missingYears?.length ? `No figures for ${f.missingYears.join(", ")}: the slider is spaced by real years and marks the gap, and the chart jumps across it rather than drawing a change.` : "",
       "The labour force includes people who are unemployed but looking for work, not only those with a job.",
       "Residents only (citizens and permanent residents).",
       "Survey methods have changed over the years, so small differences between distant years should be read with care.",
-    ],
+    ].filter(Boolean),
     sources: [],
   },
 ];

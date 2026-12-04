@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCoe, buildThroughput, buildLfpr, seriesTable } from "../src/storydata.js";
+import { buildCoe, buildThroughput, buildLfpr, seriesTable, unitFromMeta, containerUnit } from "../src/storydata.js";
 import { coeTable, throughputTables, lfprTable } from "./fixtures/story-tables.mjs";
 
 test("COE: monthly mean of the month's exercises per category; quota summed; Cat A–E only", () => {
@@ -22,7 +22,7 @@ test("throughput: picks the total series, unit from its label, COVID trough as %
   const { port, air } = throughputTables();
   const s = buildThroughput(port, air);
   assert.equal(s.stats.series.air, "Total Passengers (Number)", "not aircraft arrivals");
-  assert.equal(s.panels[0].unit, "Thousand Twenty-Foot Equivalent Units");
+  assert.equal(s.panels[0].unit, "'000 TEU", "thousand TEU from the label, normalised");
   assert.equal(s.periods[0], "Jan 2000");
   assert.ok(s.facts.air.trough.pctOf2019 < 10, `air trough ${s.facts.air.trough.pctOf2019}`);
   assert.ok(s.facts.port.trough.pctOf2019 > 80, "port barely dipped in the fixture");
@@ -46,4 +46,29 @@ test("linePath: draws to the current period, tweens the last segment, breaks at 
   assert.equal(linePath([1, 2, 3], 1, X, Y), "M0.0,1.0L10.0,2.0");
   assert.equal(linePath([1, 2, 3], 1.5, X, Y), "M0.0,1.0L10.0,2.0L15.0,2.5");
   assert.equal(linePath([1, null, 3, 4], 3, X, Y), "M0.0,1.0M20.0,3.0L30.0,4.0");
+});
+
+test("container units: label, then metadata, else '000 TEU inferred from magnitude (and flagged)", () => {
+  assert.deepEqual(containerUnit("Total Container Throughput", "Thousand TEUs", [3000]), { unit: "'000 TEU", inferred: false, stated: "Thousand TEUs" });
+  assert.deepEqual(containerUnit("Total Container Throughput", "", [2800, 3100, 3900]), { unit: "'000 TEU", inferred: true, stated: "" });
+  assert.equal(containerUnit("Total Container Throughput", "", [3.1e6]).unit, "TEU", "millions per month can only be TEU");
+  assert.equal(unitFromMeta({ code: 0, data: { columnMetadata: { order: ["c1"], metaMapping: { c1: { name: "value", unitOfMeasure: "Thousand TEUs" } } } } }), "Thousand TEUs");
+  assert.equal(unitFromMeta({ data: { columnMetadata: { metaMapping: { c1: { unitOfMeasure: "NA" } } }, description: "Container throughput in thousand twenty-foot equivalent units." } }), "thousand twenty-foot equivalent units");
+  assert.equal(unitFromMeta({ data: {} }), "");
+  const { port, air } = throughputTables({ portLabel: "Total Container Throughput" });
+  const s = buildThroughput(port, air);
+  assert.equal(s.panels[0].unit, "'000 TEU");
+  assert.equal(s.facts.units.portInferred, true);
+  assert.equal(buildThroughput(port, air, { meta: { port: "Thousand TEUs" } }).facts.units.portInferred, false);
+});
+test("participation: overall rate found under other labels; missing years listed", () => {
+  for (const overallAge of ["15 & Over", "15 Years And Over", "Total", "All Ages"]) {
+    const s = buildLfpr(lfprTable({ overallAge }));
+    assert.ok(s.facts.overall.women[0] != null && s.facts.overall.men[1] != null, overallAge);
+    assert.equal(s.bands.length, 12, `${overallAge} is not a band`);
+  }
+  const g = buildLfpr(lfprTable({ skipYears: [1996, 2001, 2002] }));
+  assert.deepEqual(g.facts.missingYears, [1996, 2001, 2002]);
+  assert.equal(g.periods.length, 32);
+  assert.ok(g.stats.seriesNames.length >= 26);
 });
