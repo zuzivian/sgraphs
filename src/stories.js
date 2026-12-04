@@ -107,6 +107,71 @@ export const STORIES = [
     ],
     sources: [],
   },
+  {
+    slug: "coe",
+    title: "The price of a car licence",
+    kicker: "Transport",
+    teaser: "Monthly COE premiums by category since 2002, with the quota of certificates underneath.",
+    entityLabel: "Category",
+    entityPlural: "categories",
+    narrative: (f) => f && [
+      `Each line is a Certificate of Entitlement category: what buyers paid, in Singapore dollars, for the right to own a vehicle for ten years. Each month's value is the average of that month's bidding exercises.`,
+      ...f.cats.filter((c) => c.label === "Cat A" || c.label === "Cat B").map((c) => `${c.label} went from S$${formatNumber(c.first)} in ${c.firstAt} to S$${formatNumber(c.last)} in ${c.lastAt}; its highest month was ${c.peakAt} (S$${formatNumber(c.peak)}), its lowest ${c.lowAt} (S$${formatNumber(c.low)}).`),
+    ],
+    notice: (f) => f && [
+      f.quota ? `The lower panel is the quota: how many certificates were offered each month, from ${formatNumber(f.quota.min)} to ${formatNumber(f.quota.max)}. It has its own axis.` : "",
+      `Fewer certificates and higher premiums often go together, but car prices, demand and the economy move premiums too; the chart doesn't separate those effects.`,
+    ].filter(Boolean),
+    caveats: () => [
+      "Category rules have changed over the years (for example, the engine power limits for Cat A), so a category is not exactly the same vehicles across the whole period.",
+      "Cat C is goods vehicles and buses, Cat D motorcycles, Cat E open to any vehicle except motorcycles.",
+      "Premiums are not adjusted for inflation.",
+    ],
+    sources: [],
+  },
+  {
+    slug: "throughput",
+    title: "Ships and planes through the pandemic",
+    kicker: "Trade & travel",
+    teaser: "Containers through the port and passengers through Changi, month by month since 2000.",
+    entityLabel: "Measure",
+    narrative: (f) => f && [
+      `Two monthly counts, each on its own axis: containers handled by the Port of Singapore, and passengers through Changi Airport.`,
+      f.air.trough ? `Changi's lowest month in 2020–22 was ${f.air.trough.at}, at ${Math.round(f.air.trough.pctOf2019)}% of its 2019 monthly average; the port's lowest month in those years was ${f.port.trough.at}, at ${Math.round(f.port.trough.pctOf2019)}% of its own.` : "",
+      f.air.latest.pctOf2019 != null ? `By ${f.air.latest.at}, passengers were at ${Math.round(f.air.latest.pctOf2019)}% of the 2019 monthly average, and containers at ${Math.round(f.port.latest.pctOf2019)}%.` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      `The panels have separate scales: compare their shapes, not their heights.`,
+      `Both busiest months on record: containers in ${f.port.peak.at}, passengers in ${f.air.peak.at}.`,
+      `Seeing the two side by side shows when each fell and recovered; it doesn't show why, or that one affected the other.`,
+    ],
+    caveats: () => [
+      "Container throughput is counted in twenty-foot equivalent units and includes transhipment (boxes moved from ship to ship), so it reflects regional trade, not only Singapore's own.",
+      "Passenger counts are as published for Changi Airport (arrivals, departures and transit).",
+    ],
+    sources: [],
+  },
+  {
+    slug: "women-at-work",
+    title: "Women at work, by age",
+    kicker: "Jobs",
+    teaser: "The share of men and women in each age band who are working or looking for work, year by year.",
+    entityLabel: "Age band",
+    narrative: (f) => f && [
+      `Each bar is the share of residents in an age band who are in the labour force (working, or looking for work): men to the left, women to the right. The thin outline is ${f.first}.`,
+      f.overall.women[0] != null ? `Overall, women's participation went from ${f.overall.women[0].toFixed(1)}% in ${f.first} to ${f.overall.women[1].toFixed(1)}% in ${f.last}; men's from ${f.overall.men[0].toFixed(1)}% to ${f.overall.men[1].toFixed(1)}%.` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      `The biggest rise for women was at ages ${f.biggestRise.band}: up ${f.biggestRise.women.toFixed(1)} percentage points between ${f.first} and ${f.last}.`,
+      f.band2529 ? `At ages 25–29: women ${f.band2529[0].women.toFixed(1)}% and men ${f.band2529[0].men.toFixed(1)}% in ${f.first}; women ${f.band2529[1].women.toFixed(1)}% and men ${f.band2529[1].men.toFixed(1)}% in ${f.last}.` : "",
+    ].filter(Boolean),
+    caveats: () => [
+      "The labour force includes people who are unemployed but looking for work, not only those with a job.",
+      "Residents only (citizens and permanent residents).",
+      "Survey methods have changed over the years, so small differences between distant years should be read with care.",
+    ],
+    sources: [],
+  },
 ];
 
 export const storyBySlug = (slug) => STORIES.find((s) => s.slug === slug);

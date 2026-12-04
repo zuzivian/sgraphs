@@ -502,6 +502,9 @@ test("bubble screenshots with labels and a highlight (only with SCREENSHOTS)", {
 const TL = [
   { slug: "visitors-recovery", marks: ".race-row[visibility=visible]", min: 10, text: /In April 2020 arrivals fell to [\d,.]+( million)?, under 1% of April 2019's/, notice: /the first back to 50% of their 2019 level were Australia \(Mar 2022\)/, last: "Jun 2026", first: "Jan 2008" },
   { slug: "ageing", marks: ".pyr-bar", min: 36, text: /From 1990 to 2025, the share of residents aged 65 and over went from [\d.]+% to [\d.]+%/, notice: /The widest band was/, last: "2025", first: "1990" },
+  { slug: "coe", marks: ".lines-svg .line-dot", min: 5, text: /Cat A went from S\$[\d,]+ in Jan 2002 to S\$[\d,]+ in Oct 2026; its highest month was/, notice: /own axis.*doesn't separate those effects/s, last: "Oct 2026", first: "Jan 2002" },
+  { slug: "throughput", marks: ".lines-svg .line-dot", min: 2, text: /Changi's lowest month in 2020–22 was \w+ 20\d\d, at \d+% of its 2019 monthly average/, notice: /separate scales/, last: "Sep 2026", first: "Jan 2000" },
+  { slug: "women-at-work", marks: ".pyr-bar", min: 24, text: /Overall, women's participation went from [\d.]+% in 1991 to [\d.]+% in 2025/, notice: /The biggest rise for women was at ages/, last: "2025", first: "1991" },
   { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
 ];
 // Index of the current frame (the ageing slider is in years, so subtract its minimum).
@@ -569,8 +572,8 @@ test("story: shelf shows every story with data; missing story data degrades grac
   const { p, ctx, errors } = await storyPage();
   await p.goto(BASE);
   await p.locator(".story-card .thumb-dot, .story-card rect").first().waitFor({ timeout: 15000 });
-  await p.waitForFunction(() => document.querySelectorAll(".story-card svg").length === 4, null, { timeout: 15000 });
-  assert.equal(await p.locator(".story-card").count(), 4);
+  await p.waitForFunction((n) => document.querySelectorAll(".story-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+  assert.equal(await p.locator(".story-card").count(), Object.keys(STORY).length);
   await p.locator('.story-card[data-slug="hdb-towns"] a').click();
   await p.waitForURL(/#\/story\/hdb-towns/);
   await p.unroute("**/stories/*.json");
@@ -584,8 +587,8 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
   for (const width of [1280, 390]) {
     const { p, ctx } = await storyPage({ reducedMotion: "reduce", width });
     await p.goto(BASE);
-    await p.waitForFunction(() => document.querySelectorAll(".story-card svg").length === 4, null, { timeout: 15000 });
-    if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prB-after-home-${width}.png` });
+    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+    if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prE-after-home-${width}.png` });
     await ctx.close();
   }
   for (const width of [1280, 390]) for (const slug of Object.keys(STORY)) {
@@ -595,7 +598,7 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await p.locator(".story-plot, .bubble-plot").first().focus();
     await p.keyboard.press("End");
     await p.waitForTimeout(300);
-    await storyShot(p, `prB-after-story-${slug}-${width}`);
+    await storyShot(p, `${["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
     assert.deepEqual(errors, []);
     await ctx.close();
   }

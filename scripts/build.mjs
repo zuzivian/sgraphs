@@ -18,7 +18,7 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
@@ -368,6 +368,33 @@ if (!process.env.SKIP_STORIES) {
       const story = buildClimate(await fetchAllRows(t.id), await fetchAllRows(r.id));
       story.sources = [t, r];
       log(`series: temp="${story.stats.series.temp}" rain="${story.stats.series.rain}" baseline 1991-2020 complete=${story.stats.baselineComplete}`);
+      return story;
+    },
+    coe: async (log) => {
+      const src = findByTitle(datasets, [/^coe bidding results prices$/, /coe bidding results/, /certificate of entitlement.*(bidding|premium)/, /\bcoe\b.*(premium|bidding|prices)/], { near: /\bcoe\b|certificate of entitlement/ });
+      log(`source: ${src.id} "${src.name}"`);
+      const rows = await fetchAllRows(src.id);
+      log(`rows ${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}]`);
+      const story = buildCoe(rows);
+      story.sources = [src];
+      log(`classes seen: ${story.stats.classes.join(" | ")}; panels: ${story.panels.map((p) => `${p.id} (${p.series.length} series)`).join(", ")}`);
+      return story;
+    },
+    throughput: async (log) => {
+      const port = findByTitle(datasets, [/^container throughput monthly$/, /container throughput.*monthly/, /container throughput/], { near: /container/ });
+      const air = findByTitle(datasets, [/civil aircraft.*passengers.*changi.*monthly/, /changi airport.*monthly/, /air passenger.*changi/, /changi/], { near: /changi|air passenger|aircraft/ });
+      log(`sources: ${port.id} "${port.name}" + ${air.id} "${air.name}"`);
+      const story = buildThroughput(await fetchAllRows(port.id), await fetchAllRows(air.id));
+      story.sources = [port, air];
+      log(`series: port="${story.stats.series.port}" air="${story.stats.series.air}"`);
+      return story;
+    },
+    "women-at-work": async (log) => {
+      const src = findByTitle(datasets, [/resident labour force participation rate by age and sex/, /labour force participation rate.*age.*sex/, /labour force participation.*(age|sex)/], { near: /labour force participation/ });
+      log(`source: ${src.id} "${src.name}"`);
+      const story = buildLfpr(await fetchAllRows(src.id));
+      story.sources = [src];
+      log(`bands: ${story.bands.join(", ")}; series used: ${story.stats.seriesUsed}${story.stats.skippedYears.length ? `; years skipped: ${story.stats.skippedYears.join(", ")}` : ""}`);
       return story;
     },
   };

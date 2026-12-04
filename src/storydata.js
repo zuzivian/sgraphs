@@ -485,3 +485,139 @@ export function findByTitle(datasets, patterns, { near = /./ } = {}) {
   const close = live.filter((d) => near.test(t(d))).slice(0, 12).map((d) => `${d.id} "${d.name}"`);
   throw new Error(`no unique dataset for ${patterns.map(String).join(" / ")}; near titles: ${close.join(" | ") || "none"}`);
 }
+
+// ---------- story 5: COE premiums ----------
+const monthKeyT = (t) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); };
+function monthRange(ts) {
+  const lo = Math.min(...ts), hi = Math.max(...ts), out = [];
+  for (let d = new Date(lo); +d <= hi; d.setUTCMonth(d.getUTCMonth() + 1)) out.push(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+  return out;
+}
+/**
+ * "COE premiums": per category, the month's premium = mean of that month's bidding exercises;
+ * quota = sum over the month's exercises and categories. Long table expected
+ * (month | bidding_no | vehicle_class | quota | ... | premium).
+ */
+export function buildCoe(rows, { from = 2002 } = {}) {
+  const f = rows.fields;
+  const m = f.find((x) => /^month$/i.test(x)) || f.find((x) => /month|date/i.test(x));
+  const cls = f.find((x) => /vehicle.?class|categ|class/i.test(x));
+  const prem = f.find((x) => /premium/i.test(x)), quota = f.find((x) => /^quota$/i.test(x)) || f.find((x) => /quota/i.test(x));
+  if (!m || !cls || !prem) throw new Error(`unexpected COE columns: ${f.join(",")}`);
+  const byCat = new Map(), q = new Map();
+  for (const r of rows.records) {
+    const p = parsePeriod(r[m]), v = toNumber(r[prem]);
+    if (!p || v == null) continue;
+    const t = monthKeyT(p.t);
+    if (t < Date.UTC(from, 0, 1)) continue;
+    const c = String(r[cls]).trim().replace(/^cat(egory)?\s*/i, "Category ").replace(/\s+/g, " ");
+    if (!byCat.has(c)) byCat.set(c, new Map());
+    const cell = byCat.get(c).get(t) || [0, 0];
+    cell[0] += v; cell[1]++; byCat.get(c).set(t, cell);
+    const qv = quota ? toNumber(r[quota]) : null;
+    if (qv != null) q.set(t, (q.get(t) || 0) + qv);
+  }
+  const cats = [...byCat.keys()].filter((c) => /^Category [A-E]$/.test(c)).sort();
+  if (!cats.length) throw new Error(`no Category A–E rows (classes seen: ${[...byCat.keys()].join(", ")})`);
+  const months = monthRange([...byCat.values()].flatMap((mm) => [...mm.keys()]));
+  const series = cats.map((c) => ({ id: c.slice(-1).toLowerCase(), label: c.replace("Category ", "Cat "), values: months.map((t) => { const x = byCat.get(c).get(t); return x ? Math.round(x[0] / x[1]) : null; }) }));
+  const periods = months.map((t) => formatPeriod(t, "month"));
+  const panels = [{ id: "premium", label: "COE premium, average of the month's bidding exercises", unit: "S$", series }];
+  if (q.size) panels.push({ id: "quota", label: "COE quota, all categories, sum of the month's exercises", unit: "certificates", series: [{ id: "quota", label: "Quota", values: months.map((t) => q.get(t) ?? null) }] });
+  const facts = {
+    from: periods[0], to: periods.at(-1),
+    cats: series.map((s) => {
+      const idx = s.values.map((v, i) => [v, i]).filter(([v]) => v != null);
+      const peak = idx.reduce((a, b) => (b[0] > a[0] ? b : a)), low = idx.reduce((a, b) => (b[0] < a[0] ? b : a));
+      return { label: s.label, first: idx[0][0], firstAt: periods[idx[0][1]], last: idx.at(-1)[0], lastAt: periods[idx.at(-1)[1]], peak: peak[0], peakAt: periods[peak[1]], low: low[0], lowAt: periods[low[1]] };
+    }),
+    quota: q.size ? (() => { const v = [...q.values()]; return { min: Math.min(...v), max: Math.max(...v) }; })() : null,
+  };
+  return { slug: "coe", kind: "lines", periods, panels, facts, stats: { periods: periods.length, entities: series.length, rowsUsed: rows.records.length, classes: [...byCat.keys()] } };
+}
+
+// ---------- story 6: port and airport throughput ----------
+const unitIn = (label) => (String(label).match(/\(([^)]+)\)\s*$/) || [])[1] || "";
+/** Pick one series from a SingStat-style table: first label matching each pattern in turn. */
+export function pickSeries(table, patterns) {
+  const keys = [...table.series.keys()];
+  for (const re of patterns) { const k = keys.find((x) => re.test(x)); if (k) return { label: k, s: table.series.get(k) }; }
+  return { label: keys[0], s: table.series.get(keys[0]) };
+}
+/**
+ * "Ships and planes": container throughput and Changi passenger movements, monthly, as two
+ * small-multiple panels with their own axes (never one axis), 2000 onwards.
+ */
+export function buildThroughput(portRows, airRows, { from = 2000 } = {}) {
+  const P = seriesTable(portRows), A = seriesTable(airRows);
+  if (P.grain !== "month" || A.grain !== "month") throw new Error(`expected monthly series (got ${P.grain}, ${A.grain})`);
+  const port = pickSeries(P, [/total.*container/i, /container.*throughput/i, /container/i]);
+  const air = pickSeries(A, [/total.*passenger/i, /passenger/i]);
+  const fromT = Date.UTC(from, 0, 1);
+  const months = monthRange([...port.s.keys(), ...air.s.keys()].filter((t) => t >= fromT));
+  const periods = months.map((t) => formatPeriod(t, "month"));
+  const mk = (x) => months.map((t) => x.s.get(t) ?? null);
+  const portUnit = unitIn(port.label) || "TEU", airUnit = unitIn(air.label) || "passengers";
+  const pv = mk(port), av = mk(air);
+  const yr = (i) => new Date(months[i]).getUTCFullYear();
+  const factsFor = (vals) => {
+    const idx = vals.map((v, i) => [v, i]).filter(([v]) => v != null);
+    const y2019 = idx.filter(([, i]) => yr(i) === 2019).map(([v]) => v);
+    const avg2019 = y2019.length ? y2019.reduce((a, b) => a + b, 0) / y2019.length : null;
+    const covid = idx.filter(([, i]) => yr(i) >= 2020 && yr(i) <= 2022);
+    const trough = covid.length ? covid.reduce((a, b) => (b[0] < a[0] ? b : a)) : null;
+    const peak = idx.reduce((a, b) => (b[0] > a[0] ? b : a));
+    const last = idx.at(-1);
+    return { avg2019, trough: trough && { at: periods[trough[1]], v: trough[0], pctOf2019: avg2019 ? (trough[0] / avg2019) * 100 : null }, peak: { at: periods[peak[1]], v: peak[0] }, latest: { at: periods[last[1]], v: last[0], pctOf2019: avg2019 ? (last[0] / avg2019) * 100 : null } };
+  };
+  return {
+    slug: "throughput", kind: "lines", periods,
+    panels: [
+      { id: "port", label: "Container throughput, Port of Singapore, per month", unit: portUnit, series: [{ id: "port", label: "Containers", values: pv }] },
+      { id: "air", label: "Passengers through Changi Airport, per month", unit: airUnit, series: [{ id: "air", label: "Passengers", values: av }] },
+    ],
+    facts: { from: periods[0], to: periods.at(-1), port: factsFor(pv), air: factsFor(av), units: { port: portUnit, air: airUnit } },
+    stats: { periods: periods.length, entities: 2, series: { port: port.label, air: air.label } },
+  };
+}
+
+// ---------- story 7: labour-force participation by age and sex ----------
+/** "Women at work": resident labour-force participation rate by age band and sex, per year. */
+export function buildLfpr(rows) {
+  const { series, grain } = seriesTable(rows);
+  if (grain !== "year") throw new Error(`expected annual series, got ${grain}`);
+  const parsed = new Map(), overall = { M: null, F: null }, used = [];
+  for (const [label, s] of series) {
+    const l = label.toLowerCase();
+    const sex = /\b(females?|women)\b/.test(l) ? "F" : /\b(males?|men)\b/.test(l) ? "M" : null;
+    if (!sex) continue;
+    let m, lo, hi;
+    if ((m = l.match(/(\d+)\s*(?:-|to)\s*(\d+)/))) { lo = +m[1]; hi = +m[2]; }
+    else if ((m = l.match(/(\d+)\s*(?:years?\s*)?(?:&|and)\s*(?:over|above)|(\d+)\s*\+/))) { lo = +(m[1] || m[2]); hi = Infinity; }
+    else continue;
+    if (lo <= 15 && hi === Infinity) { overall[sex] = s; continue; } // "15 & over" is the overall rate
+    parsed.set(`${sex}|${lo}|${hi}`, s); used.push(label);
+  }
+  const bands = [...new Set([...parsed.keys()].map((k) => k.split("|").slice(1).join("|")))].map((k) => k.split("|").map(Number)).sort((a, b) => a[0] - b[0]);
+  if (!bands.length) throw new Error(`no "<sex> <age band>" series among ${series.size} (e.g. ${[...series.keys()].slice(0, 4).join(" | ")})`);
+  const years = [...new Set([...parsed.values()].flatMap((s) => [...s.keys()]))].sort((a, b) => a - b);
+  const kept = [], values = [], skipped = [];
+  for (const t of years) {
+    const row = { M: [], F: [] }; let ok = true;
+    for (const sex of ["M", "F"]) for (const [lo, hi] of bands) { const v = parsed.get(`${sex}|${lo}|${hi}`)?.get(t); if (v == null) { ok = false; break; } row[sex].push(v); }
+    if (ok) { kept.push(t); values.push(row); } else skipped.push(new Date(t).getUTCFullYear());
+  }
+  if (!kept.length) throw new Error("no year has every age band for both sexes");
+  const periods = kept.map((t) => formatPeriod(t, "year"));
+  const bandLabels = bands.map(([lo, hi]) => (hi === Infinity ? `${lo}+` : `${lo}–${hi}`));
+  const at = (k, i) => ({ year: periods[i], women: values[i].F[k], men: values[i].M[k] });
+  const last = values.length - 1;
+  const change = bandLabels.map((b, k) => ({ band: b, women: values[last].F[k] - values[0].F[k] })).sort((a, b) => b.women - a.women);
+  const ov = (sex, i) => overall[sex]?.get(kept[i]) ?? null;
+  return {
+    slug: "women-at-work", kind: "pyramid", periods, bands: bandLabels, values,
+    value: { label: "Labour-force participation rate", unit: "%" },
+    facts: { first: periods[0], last: periods[last], biggestRise: change[0], overall: { women: [ov("F", 0), ov("F", last)], men: [ov("M", 0), ov("M", last)] }, band2529: bandLabels.indexOf("25–29") >= 0 ? [at(bandLabels.indexOf("25–29"), 0), at(bandLabels.indexOf("25–29"), last)] : null },
+    stats: { periods: periods.length, entities: bandLabels.length, seriesUsed: used.length, skippedYears: skipped },
+  };
+}

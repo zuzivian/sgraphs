@@ -5,6 +5,7 @@ import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
 import { mountHeatmap } from "./heatmap.js";
+import { mountLines } from "./lines.js";
 import { citeAPA } from "./research.js";
 import { CONFIG } from "./config.js";
 
@@ -59,6 +60,9 @@ function thumb(d) {
   } else if (d.kind === "pyramid") {
     const r = d.values[last], B = d.bands.length, max = Math.max(...r.M, ...r.F), h = 84 / B;
     svg.innerHTML = label + r.M.map((m, k) => { const y = 100 - (k + 1) * h; return `<rect x="${f1(120 - (m / max) * 100)}" y="${f1(y)}" width="${f1((m / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot"/><rect x="120" y="${f1(y)}" width="${f1((r.F[k] / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot alt"/>`; }).join("");
+  } else if (d.kind === "lines") {
+    const pn = d.panels[0], vals = pn.series.flatMap((x) => x.values).filter((v) => v != null), lo = Math.min(...vals), hi = Math.max(...vals), n = d.periods.length;
+    svg.innerHTML = label + pn.series.map((x, j) => `<polyline fill="none" stroke-width="1.6" style="stroke:var(--series-${(j % 8) + 1})" points="${x.values.map((v, i) => (v == null ? "" : `${f1(8 + (i / (n - 1)) * 224)},${f1(98 - ((v - lo) / (hi - lo || 1)) * 78)}`)).filter(Boolean).join(" ")}"/>`).join("");
   } else if (d.kind === "heatmap") {
     const p = d.panels[0], n = p.values.length, w = 224 / 12, h = Math.min(4, 84 / n);
     const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
@@ -105,11 +109,11 @@ export async function renderStory(view, slug, { signal } = {}) {
   const accessed = new Date();
   $("#story-sources").innerHTML = sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a>${src.role ? ` <span class="src-role">(${esc(src.role)})</span>` : ""} · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
     <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
-  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" ? "years" : d.kind === "barrace" ? "months" : "quarters"}.</p>`);
+  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" ? "years" : d.kind === "barrace" || d.kind === "lines" ? "months" : "quarters"}.</p>`);
   const chartRoot = $("#story-chart");
   chartRoot.innerHTML = "";
   const span = `${d.periods[0]} to ${d.periods.at(-1)}`;
-  const mount = { bubble: mountBubble, barrace: mountBarRace, pyramid: mountPyramid, heatmap: mountHeatmap }[d.kind] || mountBubble;
+  const mount = { bubble: mountBubble, barrace: mountBarRace, pyramid: mountPyramid, heatmap: mountHeatmap, lines: mountLines }[d.kind] || mountBubble;
   const describe = d.kind === "bubble" || !d.kind ? `${s.title}: ${d.x.label} against ${d.y.label}, ${span}` : `${s.title}, ${span}`;
   // Highlights and legend filters live in the URL (?hl=punggol,bishan&group=east) so a view can be shared.
   const params = () => new URLSearchParams(location.hash.split("?")[1] || "");

@@ -358,6 +358,10 @@ select:disabled, input:disabled { opacity: .55; }
 .time-strip .gap-label { position: absolute; top: 0; font-size: 0.72rem; color: var(--ink-3); white-space: nowrap; transform: translateX(-50%); background: var(--surface); padding: 0 4px; }
 .gap-note { font-size: 0.85rem; color: var(--ink-2); margin: 4px 0 0; min-height: 1.2em; }
 
+/* Line stories */
+.lines-svg .line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lines-svg .line-label { font-size: 11.5px; fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.lines-svg .vgrid { stroke: var(--grid); }
 /* Bubble labels, highlight picker, colour legend */
 .bubble-label { font-size: 10.5px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; transition: opacity .2s; }
 .bubble-label.on { fill: var(--ring, var(--ink)); font-weight: 700; font-size: 11.5px; }
