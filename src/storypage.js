@@ -79,7 +79,8 @@ function thumb(d, at = d.periods.length - 1) {
   const label = `<text x="4" y="12" class="thumb-label">${esc(d.periods[last])}</text>`;
   const f1 = (v) => v.toFixed(1);
   if (d.kind === "barrace") {
-    const rows = d.entities.map((e) => [e, e.values[last]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const valsOf = (e) => e.values ?? e.v?.[d.views?.[0]?.id] ?? [];
+    const rows = d.entities.map((e) => [e, valsOf(e)[last]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, 6);
     const max = rows[0]?.[1] || 1;
     svg.innerHTML = label + rows.map(([, v], i) => `<rect x="8" y="${20 + i * 13}" width="${f1((v / max) * 224)}" height="9" rx="2" class="thumb-dot"/>`).join("");
   } else if (d.kind === "pyramid") {

@@ -19,7 +19,7 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure, buildTrade, buildIndustry } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
@@ -462,6 +462,47 @@ if (!process.env.SKIP_STORIES) {
         }
       }
       throw last;
+    },
+    "trade-partners": async (log) => {
+      // Cost: 2 table fetches (annual tables are small) + 2 metadata requests for units.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&/]+/g, " ").trim();
+      const pick = (side) => {
+        const c = datasets.filter((d) => !d.deprecated && new RegExp(`merchandise ${side}`).test(t(d)) && /(region|market|countr)/.test(t(d)) && !/domestic|re.?export|non.?oil|oil|percent|change|by commodity|by section/.test(t(d)));
+        log(`${side} candidates: ${c.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+        return c.sort((a, b) => (/annual/.test(t(b)) - /annual/.test(t(a))) || a.name.length - b.name.length)[0];
+      };
+      const e = pick("exports"), i = pick("imports");
+      if (!e || !i) throw new Error("no merchandise exports/imports by market tables in the catalogue snapshot");
+      const metaUnit = async (id) => { try { return unitFromMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`)); } catch (err) { log(`metadata ${id} FAILED: ${err.message}`); return ""; } };
+      const meta = { exports: await metaUnit(e.id), imports: await metaUnit(i.id) };
+      const er = await fetchAllRows(e.id), ir = await fetchAllRows(i.id);
+      for (const [d, r] of [[e, er], [i, ir]]) { log(`source ${d.id} "${d.name}": rows ${r.records.length}/${r.total} fields=[${r.fields.slice(0, 8).join(",")}${r.fields.length > 8 ? `,… ${r.fields.length} in all` : ""}]`); log(`  first rows: ${JSON.stringify(r.records.slice(0, 2)).slice(0, 400)}`); }
+      log(`units from metadata: exports="${meta.exports}" imports="${meta.imports}"`);
+      const story = buildTrade({ rows: er, title: e.name }, { rows: ir, title: i.name }, { meta });
+      story.sources = [e, i].map((d) => ({ id: d.id, name: d.name, agency: d.agency }));
+      log(`grains: ${JSON.stringify(story.stats.grains)} scales: ${JSON.stringify(story.stats.scales)}${story.facts.unitInferred ? " (inferred from the size of the total)" : ""}; unit ${story.x.unit}`);
+      log(`partners drawn: ${story.entities.map((x) => `${x.label}[${x.group || "-"}]`).join(", ")}`);
+      log(`dropped (beyond top 40): ${story.stats.dropped.length}; in exports but not imports: ${story.stats.unmatched.join(" | ") || "none"}`);
+      log(`rows: ${story.stats.classes.join(" | ")}`);
+      return story;
+    },
+    industries: async (log) => {
+      // Cost: 1 table fetch + 1 metadata request.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const c = datasets.filter((d) => !d.deprecated && /gross domestic product|\bgdp\b/.test(t(d)) && /industry/.test(t(d)) && /current/.test(t(d)) && !/percent|change|growth|chained|contribution|per capita|deflator/.test(t(d)));
+      log(`candidates: ${c.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      const d = c.sort((a, b) => (/annual/.test(t(b)) - /annual/.test(t(a))) || a.name.length - b.name.length)[0];
+      if (!d) throw new Error("no GDP at current prices by industry table in the catalogue snapshot");
+      let meta = "";
+      try { meta = unitFromMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(d.id)}/metadata`)); } catch (err) { log(`metadata ${d.id} FAILED: ${err.message}`); }
+      const rows = await fetchAllRows(d.id);
+      log(`source ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} unit(meta)="${meta}"`);
+      log(`  first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 400)}`);
+      const story = buildIndustry({ rows, title: d.name }, { meta });
+      story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+      log(`grain ${story.stats.grain}; GDP row "${story.stats.gdpRow}"; leaf sum / GDP in ${story.facts.to}: ${story.stats.nestRatio?.toFixed(3)}${story.facts.unitInferred ? "; unit inferred from the size of GDP" : ""}`);
+      log(`rows: ${story.stats.classes.join(" | ")}`);
+      return story;
     },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });

@@ -17,8 +17,16 @@ export function rankAt(entities, valueOf, i, n) {
   return entities.map((e) => ({ e, v: valueOf(e, i) })).filter((r) => r.v != null).sort((a, b) => b.v - a.v || a.e.label.localeCompare(b.e.label)).slice(0, n);
 }
 
+const fmtFor = (unit) => (unit === "%" ? (v) => `${v.toFixed(1)}%` : unit === "S$bn" ? (v) => `S$${v < 10 ? v.toFixed(1) : formatNumber(Math.round(v))}bn` : unit === "S$" ? (v) => `S$${formatNumber(v, "compact")}` : (v) => formatNumber(Math.round(v), "compact"));
+/**
+ * data.views (generic races): [{ id, label, axis, unit, top? }], each entity carrying e.v[id] (one
+ * value per period). Without data.views the race is the visitor-arrivals story (two fixed views).
+ */
 export function mountBarRace(root, data, opts = {}) {
-  const views = {
+  const views = Array.isArray(data.views) ? Object.fromEntries(data.views.map((v) => [v.id, {
+    label: v.label, from: 0, valueOf: (e, i) => e.v?.[v.id]?.[i] ?? null, entities: data.entities, top: v.top ?? 12,
+    fmt: fmtFor(v.unit), axis: v.axis, pct: v.unit === "%", unit: v.unit,
+  }])) : {
     arrivals: { label: "Visitors", from: 0, valueOf: (e, i) => e.values[i], entities: data.entities, top: 12, fmt: (v) => formatNumber(Math.round(v), "compact"), axis: `${data.value.label} (${data.value.unit})` },
     recovery: {
       label: "% of 2019", from: Math.max(0, data.periods.findIndex((p) => /2019$/.test(p))),
@@ -27,7 +35,7 @@ export function mountBarRace(root, data, opts = {}) {
       top: 30, fmt: (v) => `${Math.round(v)}%`, axis: `${data.recovery.label} · 100% = back to 2019`, ref: 100, cap: 200,
     },
   };
-  let mode = opts.mode || "arrivals", tl = null, W = 0, built = null, ro = null, tlMounted = false;
+  let mode = opts.mode && views[opts.mode] ? opts.mode : Object.keys(views)[0], tl = null, W = 0, built = null, ro = null, tlMounted = false;
   const wrap = document.createElement("div");
   root.innerHTML = "";
   root.appendChild(wrap);
@@ -42,14 +50,14 @@ export function mountBarRace(root, data, opts = {}) {
   function renderLegend() {
     legend.innerHTML = groupItems.length
       ? `<span class="legend-title">${esc(data.groups.label)}:</span>` + groupItems.map((g) => `<button type="button" class="legend-item" data-group="${esc(g.id)}" aria-pressed="${groupsOn.has(g.id)}"><span class="swatch" style="--c:${colourOf(g.id)}" aria-hidden="true"></span>${esc(g.label)}</button>`).join("")
-      : `<span class="note">One colour: the table doesn't group these countries.</span>`;
+      : Array.isArray(data.views) ? "" : `<span class="note">One colour: the table doesn't group these countries.</span>`;
     legend.querySelectorAll(".legend-item").forEach((b) => b.addEventListener("click", () => {
       const g = b.dataset.group; groupsOn.has(g) ? groupsOn.delete(g) : groupsOn.add(g);
       renderLegend(); tl?.redraw(); opts.onState?.({ hl: [], groups: [...groupsOn] });
     }));
   }
   renderLegend();
-  const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this month</summary><div class="race-table"></div>`; root.appendChild(table);
+  const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this ${Array.isArray(data.views) && /^\d{4}$/.test(data.periods[0]) ? "year" : "month"}</summary><div class="race-table"></div>`; root.appendChild(table);
 
   function mount(keepLabel) {
     tl?.destroy(); ro?.disconnect();
@@ -82,13 +90,13 @@ export function mountBarRace(root, data, opts = {}) {
     let max = 0;
     for (let i = V.from; i < data.periods.length; i++) for (const r of rankAt(V.entities, V.valueOf, i, n)) max = Math.max(max, Math.min(V.cap ?? Infinity, r.v));
     if (V.ref) max = Math.max(max, V.ref * 1.1);
-    const ticks = niceTicks(0, max, narrow ? 4 : 6), x1 = ticks.at(-1);
+    const ticks = niceTicks(0, max, narrow ? (V.unit === "S$bn" ? 2 : 3) : 6), x1 = ticks.at(-1);
     const X = (v) => M.l + (Math.min(v, x1) / x1) * iw;
     tl.plot.innerHTML = "";
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "chart race-svg", role: "img", "aria-label": opts.describe || "" }, tl.plot);
     const bg = el("text", { x: M.l + iw - 4, y: M.t + n * rowH - 10, "text-anchor": "end", class: "bg-period" }, svg);
     const g = el("g", { class: "grid" }, svg);
-    for (const t of ticks) { el("line", { x1: X(t), x2: X(t), y1: M.t - 6, y2: M.t + n * rowH }, g); el("text", { x: X(t), y: M.t + n * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = V.ref ? `${t}%` : formatNumber(t, "compact"); }
+    for (const t of ticks) { el("line", { x1: X(t), x2: X(t), y1: M.t - 6, y2: M.t + n * rowH }, g); el("text", { x: X(t), y: M.t + n * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = V.ref || V.pct ? `${t}%` : V.unit === "S$" ? `S$${formatNumber(t, "compact")}` : V.unit === "S$bn" ? `S$${formatNumber(t)}bn` : formatNumber(t, "compact"); }
     el("text", { x: M.l + iw / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = V.axis;
     if (V.ref) { el("line", { x1: X(V.ref), x2: X(V.ref), y1: M.t - 10, y2: M.t + n * rowH, class: "ref-line" }, svg); el("text", { x: X(V.ref) + 4, y: M.t - 12, class: "guide-label" }, svg).textContent = "2019 level"; }
     const total = el("text", { x: M.l, y: 14, class: "race-total" }, svg);
@@ -97,7 +105,10 @@ export function mountBarRace(root, data, opts = {}) {
     for (const e of V.entities) {
       const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden", ...(e.group ? { "data-group": e.group } : {}) }, layer);
       const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar", style: `--c:${colourOf(e.group)}` }, gg);
-      const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); name.textContent = e.label;
+      const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); // Long names are shortened to fit the label column; the full name is in the title and table.
+      const maxCh = Math.floor((M.l - 12) / 6.9), lab = narrow && e.short ? e.short : e.label;
+      name.textContent = lab.length > maxCh ? `${lab.slice(0, maxCh - 1).trimEnd()}…` : lab;
+      if (name.textContent !== e.label) el("title", {}, name).textContent = e.label;
       const val = el("text", { dy: "0.32em", class: "race-val" }, gg);
       const over = el("text", { dy: "0.32em", class: "race-over", "text-anchor": "end" }, gg);
       gg.addEventListener("pointerenter", () => { hover = e; tl.redraw(); });
@@ -158,6 +169,10 @@ export function mountBarRace(root, data, opts = {}) {
     tableAt = key;
     const V = views[mode];
     const rows = rankAt(V.entities, V.valueOf, i, 999);
+    if (Array.isArray(data.views)) {
+      table.querySelector(".race-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">${esc(opts.entityLabel || "Item")}</th>${data.views.map((v) => `<th scope="col">${esc(v.label)}</th>`).join("")}</tr></thead><tbody>${rows.map(({ e }) => `<tr><th scope="row">${esc(e.label)}</th>${data.views.map((v) => { const x = e.v?.[v.id]?.[i]; return `<td>${x == null ? "–" : esc(fmtFor(v.unit)(x))}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`;
+      return;
+    }
     table.querySelector(".race-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Country of residence</th><th scope="col">Visitors</th><th scope="col">% of same month 2019</th></tr></thead><tbody>${rows.map(({ e }) => { const rec = recoveryAt(e, i, monthOf(data.periods[i])); return `<tr><th scope="row">${esc(e.label)}</th><td>${e.values[i] == null ? "–" : formatNumber(e.values[i])}</td><td>${rec == null ? "–" : `${Math.round(rec)}%`}</td></tr>`; }).join("")}</tbody></table></div>`;
   }
   mount(null);

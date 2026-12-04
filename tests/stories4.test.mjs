@@ -98,10 +98,11 @@ test("every story has a spotlight: a real period of its data and a hook built fr
 });
 
 test("storyOfWeek skips stories whose data isn't in the build, in rotation order", () => {
-  const when = new Date("2026-12-04T12:00:00Z"); // week 49 -> STORIES[0]
+  const when = new Date("2026-12-04T12:00:00Z"); // week 49
   const first = storyOfWeek(when).story;
+  assert.equal(first, STORIES[48 % STORIES.length]);
   const next = storyOfWeek(when, STORIES, (s) => s.slug !== first.slug);
-  assert.equal(next.story.slug, STORIES[1].slug); assert.equal(next.skipped, 1);
+  assert.equal(next.story.slug, STORIES[49 % STORIES.length].slug); assert.equal(next.skipped, 1);
   assert.equal(storyOfWeek(when, STORIES, () => false), null);
 });
 test("income: deciles as columns, one row per year (data.gov.sg's real layout)", () => {

@@ -1,6 +1,6 @@
 // Animated bubble chart (Gapminder-style), vanilla SVG, no dependencies.
 // data: { periods: [...labels], entities: [{ id, label, values: [[x, y, size?] | null, ...] }],
-//         x: { label, unit, scale }, y: { label, unit, scale }, guides?: [{ kind: "yield", value, label }],
+//         x: { label, unit, scale }, y: { label, unit, scale }, guides?: [{ kind: "yield" | "ratio", value, label }],
 //         size: { constant: true } | { constant: false, label, unit, max } }
 // When sized, bubble AREA is proportional to the size value (radius ∝ √value).
 import { niceTicks, formatNumber } from "./parse.js";
@@ -190,11 +190,13 @@ export function mountBubble(root, data, opts = {}) {
     el("rect", { x: M.l, y: M.t, width: iw, height: ih }, clip);
     const guides = el("g", { class: "guides", "clip-path": `url(#clip-${opts.id || "b"})` }, svg);
     for (const gd of data.guides || []) {
-      if (gd.kind !== "yield") continue;
-      const pts = []; for (let i = 0; i <= 40; i++) { const px = x0 * 0.5 + ((x1 * 1.5 - x0 * 0.5) * i) / 40; pts.push(`${X(px).toFixed(1)},${Y((gd.value * px) / 12).toFixed(1)}`); }
+      // yield: rent = yield × price / 12; ratio: y = value × x (e.g. 1 = balanced trade).
+      const fy = gd.kind === "yield" ? (px) => (gd.value * px) / 12 : gd.kind === "ratio" ? (px) => gd.value * px : null;
+      if (!fy) continue;
+      const pts = []; for (let i = 0; i <= 40; i++) { const px = x0 * 0.5 + ((x1 * 1.5 - x0 * 0.5) * i) / 40; if (fy(px) > 0) pts.push(`${X(px).toFixed(1)},${Y(fy(px)).toFixed(1)}`); }
       el("polyline", { points: pts.join(" "), class: "guide" }, guides);
       // label at the right edge where the line is inside the plot
-      const lx = x1, ly = (gd.value * lx) / 12;
+      const lx = x1, ly = fy(lx);
       if (Y(ly) > M.t && Y(ly) < M.t + ih) el("text", { x: X(lx) - 4, y: Y(ly) - 6, "text-anchor": "end", class: "guide-label" }, guides).textContent = gd.label;
     }
     trail = el("g", { class: "trails" }, svg);

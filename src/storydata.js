@@ -851,3 +851,182 @@ export function buildIncome(income, gini = null) {
   }
   return { slug: "household-income", kind: "lines", periods, panels, facts, stats };
 }
+
+// ---------- shared: annual series from any layout ----------
+/**
+ * Annual values from columnSeries output. Monthly or quarterly series are summed into calendar
+ * years, keeping only complete years (12 months / 4 quarters). Returns { series, grain, from }.
+ */
+export function annualSeries(table, { sum = true } = {}) {
+  if (table.grain === "year") return { series: table.series, grain: "year", from: "year" };
+  const need = table.grain === "month" ? 12 : table.grain === "quarter" ? 4 : null;
+  if (!need) throw new Error(`can't make annual series from ${table.grain}`);
+  const out = new Map();
+  for (const [label, s] of table.series) {
+    const by = new Map();
+    for (const [t, v] of s) { const y = new Date(t).getUTCFullYear(); const b = by.get(y) || { n: 0, v: 0 }; b.n++; b.v += v; by.set(y, b); }
+    const m = new Map();
+    for (const [y, b] of by) if (b.n === need) m.set(Date.UTC(y, 0, 1), sum ? b.v : b.v / b.n);
+    out.set(label, m);
+  }
+  return { series: out, grain: "year", from: table.grain };
+}
+/** Multiplier to S$ from a label or title: "(Thousand Dollars)" -> 1e3, "S$ million" -> 1e6. */
+export function moneyScale(text) {
+  const t = String(text || "").toLowerCase();
+  if (/billion/.test(t)) return 1e9;
+  if (/million/.test(t)) return 1e6;
+  if (/thousand|'000|\b000s?\b/.test(t)) return 1e3;
+  return null;
+}
+/**
+ * Scale for a money series whose latest yearly total should be plausible for Singapore (between
+ * S$100 billion and S$10 trillion a year): 1, 1e3 or 1e6. null if none fits. Pure.
+ */
+export function inferMoneyScale(latestTotal, { lo = 1e11, hi = 1e13 } = {}) {
+  for (const k of [1, 1e3, 1e6]) if (latestTotal * k >= lo && latestTotal * k <= hi) return k;
+  return null;
+}
+const slugOf = (l) => String(l).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const yearsOf = (series) => [...new Set([...series.values()].flatMap((s) => [...s.keys()]))].sort((a, b) => a - b);
+
+// ---------- trade partners ----------
+const PARTNER_REGIONS = new Set(["asia", "america", "americas", "north america", "south america", "latin america", "central america", "europe", "european union", "eu", "oceania", "africa", "asean", "middle east", "west asia", "south asia", "north east asia", "northeast asia", "southeast asia", "south east asia", "east asia", "others in asia", "caribbean", "commonwealth of independent states", "cis"]);
+/** "total" | "region" | "remainder" | "country" for a merchandise-trade market label. */
+export function classifyPartner(label) {
+  const l = String(label).toLowerCase().replace(/\s*\(.*?\)\s*/g, " ").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/\btotal\b|\ball markets\b|\ball countries\b|^world$|merchandise (exports|imports|trade)/.test(l)) return "total";
+  if (PARTNER_REGIONS.has(l)) return "region";
+  if (/^others?\b|\bother (markets|countries)\b|\bnot (stated|specified)\b|\bunknown\b|\bunallocated\b|\bothers$/.test(l)) return "remainder";
+  return "country";
+}
+/**
+ * "Who Singapore trades with": one bubble per partner country and year. x = exports to it,
+ * y = imports from it (S$ billion, nominal, both log), size = total trade. Colour = the region row
+ * the country sits under in the table. exp/imp: { rows, title }. Top `top` partners by latest total.
+ */
+export function buildTrade(exp, imp, { from = 1976, top = 40, meta = {} } = {}) {
+  const E = annualSeries(columnSeries(exp.rows)), I = annualSeries(columnSeries(imp.rows));
+  // Unit: from the title or the total row's label, else the dataset metadata, else inferred from
+  // the size of the total (and said so in a caveat).
+  const inferred = {};
+  const scaleOf = (side, T, title, metaUnit) => {
+    const labels = [...T.series.keys()], tot = labels.find((l) => classifyPartner(l) === "total");
+    const k = moneyScale(title) ?? moneyScale(tot) ?? moneyScale(metaUnit);
+    if (k != null) return k;
+    const s = tot && T.series.get(tot), latest = s && [...s].sort((a, b) => b[0] - a[0])[0]?.[1];
+    const g = latest != null ? inferMoneyScale(latest) : null;
+    if (g != null) inferred[side] = true;
+    return g;
+  };
+  const eScale = scaleOf("exports", E, exp.title, meta.exports), iScale = scaleOf("imports", I, imp.title, meta.imports);
+  const unitKnown = eScale != null && iScale != null;
+  const toB = (v, k) => (v == null ? null : (v * (k ?? 1)) / (unitKnown ? 1e9 : 1));
+  const clean = (l) => l.replace(/\s*\(.*?\)\s*$/, "").trim();
+  const classes = [...E.series.keys()].map((label) => ({ label, kind: classifyPartner(label) }));
+  const regionOf = new Map(); let cur = null;
+  for (const c of classes) { if (c.kind === "region") cur = c.label; else if (c.kind === "country" && cur) regionOf.set(c.label, cur); }
+  const iByName = new Map([...I.series].map(([k, v]) => [clean(k).toLowerCase(), v]));
+  const years = yearsOf(E.series).filter((t) => t >= Date.UTC(from, 0, 1));
+  const periods = years.map((t) => formatPeriod(t, "year"));
+  let ents = classes.filter((c) => c.kind === "country" && iByName.has(clean(c.label).toLowerCase())).map(({ label }) => {
+    const es = E.series.get(label), is = iByName.get(clean(label).toLowerCase());
+    const values = years.map((t) => { const x = toB(es.get(t), eScale), y = toB(is.get(t), iScale); return x != null && y != null && x > 0 && y > 0 ? [x, y, x + y] : null; });
+    return { id: slugOf(clean(label)), label: clean(label), values, ...(regionOf.has(label) ? { group: slugOf(regionOf.get(label)) } : {}) };
+  }).filter((e) => e.values.some(Boolean));
+  const unmatched = classes.filter((c) => c.kind === "country" && !iByName.has(clean(c.label).toLowerCase())).map((c) => c.label);
+  const last = periods.length - 1;
+  const latestTotal = (e) => { for (let i = last; i >= 0; i--) if (e.values[i]) return e.values[i][2]; return 0; };
+  ents.sort((a, b) => latestTotal(b) - latestTotal(a));
+  const dropped = ents.slice(top).map((e) => e.label);
+  ents = ents.slice(0, top);
+  // Groups: regions actually used, at most 7 hues, smallest folded into "Other regions".
+  let items = classes.filter((c) => c.kind === "region" && ents.some((e) => e.group === slugOf(c.label))).map((c) => ({ id: slugOf(c.label), label: c.label }));
+  if (items.length > 7) {
+    const size = (id) => ents.filter((e) => e.group === id).reduce((a, e) => a + latestTotal(e), 0);
+    const keep = new Set(items.map((r) => r.id).sort((a, b) => size(b) - size(a)).slice(0, 6));
+    for (const e of ents) if (e.group && !keep.has(e.group)) e.group = "other";
+    items = [...items.filter((r) => keep.has(r.id)), { id: "other", label: "Other regions" }];
+  }
+  // Biggest partner each year, and when that changed.
+  const leaders = periods.map((p, i) => { const r = ents.filter((e) => e.values[i]).sort((a, b) => b.values[i][2] - a.values[i][2])[0]; return r ? { at: p, label: r.label } : null; });
+  const changes = [];
+  for (let i = 1; i < leaders.length; i++) if (leaders[i] && leaders[i - 1] && leaders[i].label !== leaders[i - 1].label) changes.push({ at: leaders[i].at, from: leaders[i - 1].label, to: leaders[i].label });
+  const totAt = (i) => ents.reduce((a, e) => a + (e.values[i]?.[2] || 0), 0);
+  const firstI = ents[0]?.values.findIndex(Boolean) ?? 0;
+  const share = (e, i) => (e.values[i] ? (e.values[i][2] / totAt(i)) * 100 : null);
+  const movers = ents.map((e) => ({ label: e.label, a: share(e, 0), b: share(e, last) })).filter((m) => m.a != null && m.b != null).map((m) => ({ ...m, d: m.b - m.a })).sort((p, q) => q.d - p.d);
+  const unit = unitKnown ? "S$ billion" : "as published";
+  return {
+    slug: "trade-partners", kind: "bubble", periods, entities: ents,
+    x: { label: "Exports to the partner", unit, scale: "log" },
+    y: { label: "Imports from the partner", unit, scale: "log" },
+    size: { constant: false, label: "Total trade", unit, max: Math.max(...ents.flatMap((e) => e.values.filter(Boolean).map((v) => v[2]))) },
+    guides: [{ kind: "ratio", value: 1, label: "Balanced trade" }],
+    groups: items.length ? { label: "Region (as grouped in the table)", items } : null,
+    facts: {
+      from: periods[0], to: periods[last], unitKnown, partners: ents.length, top5: ents.slice(0, 5).map((e) => ({ label: e.label, total: latestTotal(e) })),
+      leaders: { first: leaders.find(Boolean), last: leaders[last], changes }, risers: movers.slice(0, 3), fallers: movers.slice(-3).reverse(),
+      surplusWith: ents.filter((e) => e.values[last] && e.values[last][0] > e.values[last][1]).length, sharedYears: firstI,
+      unitInferred: Boolean(inferred.exports || inferred.imports), dropped: dropped.length,
+    },
+    stats: { periods: periods.length, entities: ents.length, grains: { exports: E.from, imports: I.from }, scales: { exports: eScale, imports: iScale }, dropped, unmatched, classes: classes.map((c) => `${c.kind}:${c.label}`) },
+  };
+}
+
+// ---------- GDP by industry ----------
+/** "total" | "aggregate" | "adjustment" | "industry" for a GDP-by-industry row label. */
+export function classifyIndustry(label) {
+  const l = String(label).toLowerCase();
+  if (/gross domestic product|^gdp\b|gross value added|^total\b/.test(l)) return "total";
+  if (/goods.producing|services.producing|^(goods|services)( industries)?$/.test(l)) return "aggregate";
+  if (/taxes on products|\badd\b|\bless\b|fisim|statistical discrepancy|subsidies/.test(l)) return "adjustment";
+  return "industry";
+}
+const SHORT = [[/wholesale/i, "Retail & trade"], [/transport/i, "Transport"], [/accommodation|food services/i, "Hotels & food"], [/information|communication/i, "Info & comms"], [/financ|insurance/i, "Finance"], [/professional/i, "Professional"], [/administrative/i, "Admin support"], [/real estate/i, "Real estate"], [/other services/i, "Other services"], [/other goods/i, "Other goods"], [/ownership of dwellings/i, "Dwellings"], [/utilit|electricity/i, "Utilities"]];
+const GOODS = /manufactur|construction|utilit|electricity|water supply|mining|quarrying|agricultur|fishing|other goods/i;
+/**
+ * "What Singapore makes": a bar race of industries' value added each year (S$ billion, nominal)
+ * with a "% of GDP" view. rows: { rows, title }.
+ */
+export function buildIndustry({ rows, title }, { from = 1960, meta = "" } = {}) {
+  const A = annualSeries(columnSeries(rows));
+  const labels = [...A.series.keys()];
+  const classes = labels.map((label) => ({ label, kind: classifyIndustry(label) }));
+  const totals = classes.filter((c) => c.kind === "total");
+  const gdp = totals.find((c) => /gross domestic product/i.test(c.label)) || totals[0];
+  const inds = classes.filter((c) => c.kind === "industry");
+  if (inds.length < 4) throw new Error(`only ${inds.length} industry rows among: ${labels.join(" | ")}`);
+  let scale = moneyScale(title) ?? moneyScale(gdp?.label) ?? moneyScale(meta) ?? moneyScale(labels.join(" ")), unitInferred = false;
+  if (scale == null && gdp) { const latest = [...A.series.get(gdp.label)].sort((a, b) => b[0] - a[0])[0]?.[1]; scale = latest != null ? inferMoneyScale(latest) : null; unitInferred = scale != null; }
+  const toB = (v) => (v == null ? null : scale ? (v * scale) / 1e9 : v);
+  const years = yearsOf(new Map(inds.map((c) => [c.label, A.series.get(c.label)]))).filter((t) => t >= Date.UTC(from, 0, 1));
+  const periods = years.map((t) => formatPeriod(t, "year"));
+  const gdpV = years.map((t, i) => toB(gdp ? A.series.get(gdp.label).get(t) : null) ?? inds.reduce((a, c) => a + (toB(A.series.get(c.label).get(t)) || 0), 0));
+  const clean = (l) => l.replace(/\s*\(.*?\)\s*$/, "").trim();
+  const entities = inds.map(({ label }) => {
+    const s = A.series.get(label);
+    const val = years.map((t) => toB(s.get(t) ?? null));
+    return { id: slugOf(clean(label)), label: clean(label), short: SHORT.find(([re]) => re.test(label))?.[1], group: /ownership of dwellings/i.test(label) ? "other" : GOODS.test(label) ? "goods" : "services", v: { value: val, share: val.map((v, i) => (v == null || !gdpV[i] ? null : +((v / gdpV[i]) * 100).toFixed(2))) } };
+  }).filter((e) => e.v.value.some((v) => v != null));
+  const last = periods.length - 1;
+  const leafSum = (i) => entities.reduce((a, e) => a + (e.v.value[i] || 0), 0);
+  const nestRatio = gdpV[last] ? leafSum(last) / gdpV[last] : null;
+  // Facts: share change first -> last for each industry present at both ends.
+  const firstWith = (e) => e.v.share.findIndex((v) => v != null);
+  const moves = entities.map((e) => { const i = firstWith(e); return i < 0 || e.v.share[last] == null ? null : { label: e.label, a: e.v.share[i], at: periods[i], b: e.v.share[last], d: e.v.share[last] - e.v.share[i] }; }).filter(Boolean).sort((p, q) => q.d - p.d);
+  const topAt = (i) => entities.filter((e) => e.v.value[i] != null).sort((a, b) => b.v.value[i] - a.v.value[i])[0]?.label || null;
+  let jump = null;
+  for (const e of entities) for (let i = 1; i <= last; i++) { const a = e.v.share[i - 1], b = e.v.share[i]; if (a != null && b != null && (!jump || Math.abs(b - a) > Math.abs(jump.d))) jump = { label: e.label, at: periods[i], d: b - a, a, b }; }
+  const unit = scale ? "S$ billion" : "as published";
+  return {
+    slug: "industries", kind: "barrace", periods, entities,
+    views: [
+      { id: "value", label: "Value added", axis: `Value added in the year (${unit}, nominal)`, unit: scale ? "S$bn" : "" },
+      { id: "share", label: "% of GDP", axis: "Share of GDP at current prices (%)", unit: "%" },
+    ],
+    groups: { label: "Sector", items: [{ id: "goods", label: "Goods-producing" }, { id: "services", label: "Services-producing" }, { id: "other", label: "Ownership of dwellings" }].filter((g) => entities.some((e) => e.group === g.id)) },
+    facts: { from: periods[0], to: periods[last], gdp: { first: gdpV[0], last: gdpV[last] }, unitKnown: Boolean(scale), risers: moves.slice(0, 2), fallers: moves.slice(-2).reverse(), top: { first: topAt(0), last: topAt(last) }, jump, nestRatio, unitInferred },
+    stats: { periods: periods.length, entities: entities.length, grain: A.from, gdpRow: gdp?.label || null, classes: classes.map((c) => `${c.kind}:${c.label}`), nestRatio },
+  };
+}

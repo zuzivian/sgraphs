@@ -11,6 +11,7 @@ import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, downloa
 import { FEATURED } from "./featured.js";
 import { renderStory, renderStoryShelf } from "./storypage.js";
 import { renderExplore, provenIds } from "./explore.js";
+import { renderTopics, renderTopic } from "./topicpage.js";
 import { annotate, surprisePool } from "./discover.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -76,6 +77,9 @@ function parseHash() {
   const st = path.match(/^\/story\/([\w-]+)/);
   if (st) return { name: "story", slug: st[1], params };
   if (/^\/explore\/?$/.test(path)) return { name: "explore", params };
+  if (/^\/topics\/?$/.test(path)) return { name: "topics", params };
+  const tp = path.match(/^\/topic\/([\w-]+)/);
+  if (tp) return { name: "topic", id: tp[1], params };
   const m = path.match(/^\/d\/([\w-]+)/);
   return m ? { name: "dataset", id: m[1], params } : { name: "home", params };
 }
@@ -97,6 +101,11 @@ function render() {
     renderStory(view, r.slug, { signal: ctl.signal }).then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
   } else if (r.name === "dataset") renderDataset(r);
   else if (r.name === "explore") renderExploreRoute(r);
+  else if (r.name === "topics" || r.name === "topic") {
+    homeMounted = false; homeCtl?.abort(); routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
+    const all = state.datasets.concat(state.deprecated || []);
+    if (r.name === "topics") renderTopics(view, all, { status: exploreStatus() }); else renderTopic(view, r.id, all, { status: exploreStatus() });
+  }
   else if (r.params.has("all")) location.replace("#/explore"); // old "Browse all" links
   else renderHome(r);
 }
@@ -139,6 +148,7 @@ function renderHome(r) {
         <div class="filters">
           <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
           <a class="btn" href="#/explore" id="browse-all">Explore all datasets</a>
+          <a class="btn" href="#/topics" id="browse-topics">Browse by topic</a>
           <label for="agency" class="agency-label">Agency</label>
           <select id="agency"><option value="">All agencies</option></select>
         </div>
@@ -177,6 +187,8 @@ function renderHome(r) {
 function refreshHome() {
   const r = parseHash();
   if (r.name === "explore" && $("#explore")) return renderExploreRoute(r);
+  // Topic pages re-render once the catalogue arrives (not on every progress page).
+  if ((r.name === "topics" || r.name === "topic") && !state.loading) return render();
   if (r.name !== "home" || !$("#results")) return;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";

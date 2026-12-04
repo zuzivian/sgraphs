@@ -1,8 +1,8 @@
 // Story JSON built from SYNTHETIC tables with the real build-time builders, for e2e tests,
 // screenshots and local preview. Nothing here is real data.
 import { hdbTownTables } from "./hdb-towns-tables.mjs";
-import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable, incomeTables } from "./story-tables.mjs";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr, buildIncome } from "../../src/storydata.js";
+import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable, incomeTables, tradeTables, industryTable } from "./story-tables.mjs";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr, buildIncome, buildTrade, buildIndustry } from "../../src/storydata.js";
 import { REGIONS, mapTownRegions } from "../../src/regions.js";
 
 const builtAt = "2026-12-04T00:00:00Z";
@@ -28,5 +28,10 @@ export function storyFixtures({ sized = true } = {}) {
   const inc = buildIncome({ rows: it.income, title: "Average Monthly Household Income From Work (Including Employer CPF Contributions) Among Resident Employed Households by Deciles (fixture)" }, { rows: it.gini, title: "Gini Coefficient Among Resident Employed Households (fixture)" });
   inc.sources = [src("d_fx_income", "Average Monthly Household Income From Work Among Resident Employed Households by Deciles (fixture)", "Singapore Department of Statistics"), { ...src("d_fx_gini", "Gini Coefficient Among Resident Employed Households (fixture)", "Singapore Department of Statistics"), role: "Gini coefficient" }];
   inc.facts.realChangeTables = 0;
-  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf, inc].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
+  const trT = tradeTables();
+  const tr = buildTrade({ rows: trT.exports, title: "Merchandise Exports By Region/Market, Annual (fixture)" }, { rows: trT.imports, title: "Merchandise Imports By Region/Market, Annual (fixture)" });
+  tr.sources = [src("d_fx_exports", "Merchandise Exports By Region/Market, Annual (fixture)", "Singapore Department of Statistics"), src("d_fx_imports", "Merchandise Imports By Region/Market, Annual (fixture)", "Singapore Department of Statistics")];
+  const ind = buildIndustry({ rows: industryTable(), title: "Gross Domestic Product At Current Prices, By Industry, Annual (fixture)" });
+  ind.sources = [src("d_fx_gdp_industry", "Gross Domestic Product At Current Prices, By Industry, Annual (fixture)", "Singapore Department of Statistics")];
+  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf, inc, tr, ind].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
 }

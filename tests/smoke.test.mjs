@@ -518,6 +518,7 @@ const TL = [
   { slug: "throughput", marks: ".lines-svg .line-dot", min: 2, text: /Changi's lowest month in 2020–22 was \w+ 20\d\d, at \d+% of its 2019 monthly average/, notice: /separate scales/, last: "Sep 2026", first: "Jan 2000" },
   { slug: "women-at-work", marks: ".pyr-bar", min: 24, text: /Overall, women's participation went from [\d.]+% in 1991 to [\d.]+% in 2025/, notice: /The biggest rise for women was at ages/, last: "2025", first: "1991" },
   { slug: "household-income", marks: ".lines-svg .line-dot", min: 8, text: /From 2000 to 2025, the 1st decile went from S\$[\d,]+ to S\$[\d,]+ \(up \d+%\)/, notice: /separate panels and scales/, last: "2025", first: "2000" },
+  { slug: "industries", marks: ".race-row[visibility=visible]", min: 10, text: /was the largest industry in 1960; Manufacturing in 2025/, notice: /doesn't mean an industry shrank/, last: "2025", first: "1960" },
   { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
 ];
 // Index of the current frame (the ageing slider is in years, so subtract its minimum).
@@ -615,7 +616,7 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await p.locator(".story-plot, .bubble-plot").first().focus();
     await p.keyboard.press("End");
     await p.waitForTimeout(300);
-    await storyShot(p, `${slug === "household-income" ? "prF" : ["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
+    await storyShot(p, `${["trade-partners", "industries"].includes(slug) ? "prH" : slug === "household-income" ? "prF" : ["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
     assert.deepEqual(errors, []);
     await ctx.close();
   }
@@ -920,4 +921,82 @@ test("story of the week: if the week's story has no data in the build, the next 
   assert.equal(await p.locator(`.story-card[data-slug="${missing}"]`).count(), 0, "missing story's card removed");
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+// ---- Batch A: trade bubble, industry race views, topic pages ----
+test("story trade-partners: log-log bubbles by partner, balanced-trade line, region legend, no subtotal bubbles", async () => {
+  const { p, ctx, errors, api } = await storyPage({ reducedMotion: "reduce", only: ["trade-partners"] });
+  await p.goto(BASE + "#/story/trade-partners");
+  await p.locator(".bubble-plot circle").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.match(await p.locator(".axis-label").first().textContent(), /Exports to the partner \(S\$ billion\) · log scale/);
+  assert.match(await p.locator(".guides").textContent(), /Balanced trade/);
+  assert.ok(await p.locator(".group-legend .legend-item").count() >= 4);
+  await p.locator(".bubble-plot").focus(); await p.keyboard.press("End");
+  assert.equal(await p.locator(".period-out").textContent(), "2025");
+  assert.match(await p.locator("#story-narrative").textContent(), /China overtook the United States in 2008/);
+  const names = await p.locator(".bubble-table th[scope=row]").allTextContents();
+  assert.ok(names.length >= 10 && !names.some((n) => /total|^asia$|others/i.test(n)), names.join(","));
+  assert.equal(api(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story industries: value and % of GDP views on one race; sector legend", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["industries"] });
+  await p.goto(BASE + "#/story/industries");
+  await p.locator(".race-row").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.match(await p.locator(".axis-label").textContent(), /Value added in the year \(S\$ billion, nominal\)/);
+  await p.getByRole("radio", { name: "% of GDP" }).check();
+  await p.locator(".story-plot").focus(); await p.keyboard.press("End");
+  assert.match(await p.locator(".axis-label").textContent(), /Share of GDP/);
+  assert.match(await p.locator(".race-svg").textContent(), /\d+\.\d%/);
+  assert.deepEqual(await p.locator(".race-legend .legend-item").allTextContents(), ["Goods-producing", "Services-producing", "Ownership of dwellings"]);
+  assert.match(await p.locator(".race-table thead").textContent(), /Industry.*Value added.*% of GDP/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+const SPARKS = { builtAt: "2026-12-04", sparks: {
+  d_fx_cpi_wide: { label: "CPI", from: "2015 Q1", to: "2026 Q2", points: [90, 92, 95, 99, 101, 104, 108] },
+  d_fx_employment: { label: "Employment", from: "2015", to: "2025", points: [5, 7, 3, 9, 4, 6] },
+  d_fx_resale_monthly: { label: "Resale", from: "Jan 2020", to: "Jun 2026", points: [400, 420, 470, 520, 560, 590] },
+  d_fx_rainfall: { label: "Rain", from: "Jan 2020", to: "Jun 2026", points: [200, 150, 260, 90, 300, 180] },
+} };
+test("topic pages: tiles with sparkline mosaics, a topic's stories and sparkline grid; no API row calls", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.route("**/sparks.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(SPARKS) }));
+  rowCalls.length = 0;
+  await p.goto(BASE + "#/topics");
+  await p.locator(".topic-tile").first().waitFor({ timeout: 15000 });
+  const labels = await p.locator(".topic-tile .tile-label").allTextContents();
+  assert.ok(labels.includes("Economy & trade") && labels.includes("Housing & property"), labels.join(","));
+  assert.ok(await p.locator(".topic-tile .mosaic svg.spark").count() >= 3);
+  await p.locator(".topic-tile", { hasText: "Economy & trade" }).click();
+  await p.waitForURL(/#\/topic\/economy/);
+  await p.locator("#tp-grid .card").first().waitFor({ timeout: 15000 });
+  assert.match(await p.locator(".tp-stories").textContent(), /Who Singapore trades with.*What Singapore makes/s);
+  assert.match(await p.locator("#tp-more a").getAttribute("href"), /#\/explore\?topic=economy/);
+  assert.equal(rowCalls.length, 0, "topic pages fetch no rows");
+  await p.goto(BASE + "#/topic/nope");
+  await p.getByText("No such topic").waitFor();
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("home links to topics", async () => {
+  const { p, ctx } = await page(1280);
+  await p.goto(BASE);
+  await p.getByRole("link", { name: "Browse by topic" }).click();
+  await p.waitForURL(/#\/topics$/);
+  await ctx.close();
+});
+test("topic screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await page(width);
+    await p.route("**/sparks.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(SPARKS) }));
+    await p.goto(BASE + "#/topics");
+    await p.locator(".topic-tile svg.spark").first().waitFor({ timeout: 15000 });
+    await p.screenshot({ path: `${process.env.SCREENSHOTS}/prH-after-topics-${width}.png`, fullPage: true });
+    await p.goto(BASE + "#/topic/economy");
+    await p.locator("#tp-grid .card").first().waitFor({ timeout: 15000 });
+    await p.screenshot({ path: `${process.env.SCREENSHOTS}/prH-after-topic-economy-${width}.png`, fullPage: true });
+    await ctx.close();
+  }
 });

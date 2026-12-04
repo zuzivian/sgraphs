@@ -9,12 +9,15 @@ const sgd = (v) => `S$${formatNumber(v)}`;
 const yieldPct = (e) => `${(e.y * 100).toFixed(1)}%`;
 const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
 const big = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(2).replace(/\.?0+$/, "")} million` : formatNumber(Math.round(v)));
+/** "the United States", "the Netherlands"; other names as they are. */
+const the = (name) => (/^(united |netherlands|philippines|czech republic|republic of|korea, republic|russian federation|dominican republic|bahamas|maldives|gambia|united arab)/i.test(name) ? `the ${name}` : name);
 const ORDINAL = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export const STORIES = [
   {
     slug: "hdb-towns",
+    topic: "housing",
     title: "HDB towns, priced and rented",
     kicker: "Housing",
     teaser: "Every HDB town as a bubble: what a 4-room flat sells for against what it rents for, quarter by quarter.",
@@ -50,6 +53,7 @@ export const STORIES = [
   },
   {
     slug: "visitors-recovery",
+    topic: "tourism",
     title: "Who came back first",
     kicker: "Tourism",
     teaser: "Visitors by country of residence, month by month: the April 2020 collapse, and the order in which they returned.",
@@ -76,6 +80,7 @@ export const STORIES = [
   },
   {
     slug: "ageing",
+    topic: "population",
     title: "Singapore is getting older",
     kicker: "Population",
     teaser: "Residents by age and sex, year by year: watch the pyramid turn into a column.",
@@ -100,6 +105,7 @@ export const STORIES = [
   },
   {
     slug: "climate",
+    topic: "environment",
     title: "Four decades of weather, month by month",
     kicker: "Climate",
     teaser: "Every month since the 1980s as a coloured square: temperature against its usual level, and rainfall.",
@@ -122,6 +128,7 @@ export const STORIES = [
   },
   {
     slug: "coe",
+    topic: "transport",
     title: "The price of a car licence",
     kicker: "Transport",
     teaser: "Monthly COE premiums by category, with the quota of certificates underneath.",
@@ -146,6 +153,7 @@ export const STORIES = [
   },
   {
     slug: "throughput",
+    topic: "transport",
     title: "Ships and planes through the pandemic",
     kicker: "Trade & travel",
     teaser: "Containers through the port and passengers through Changi, month by month since 2000.",
@@ -170,6 +178,7 @@ export const STORIES = [
   },
   {
     slug: "women-at-work",
+    topic: "labour",
     title: "Women at work, by age",
     kicker: "Jobs",
     teaser: "The share of men and women in each age band who are working or looking for work, year by year.",
@@ -193,6 +202,7 @@ export const STORIES = [
   },
   {
     slug: "household-income",
+    topic: "labour",
     title: "Household income, decile by decile",
     kicker: "Income",
     teaser: "Ten slices of Singapore's working households, from the lowest-earning tenth to the highest, year by year, with inequality on its own scale.",
@@ -222,6 +232,63 @@ export const STORIES = [
       if (g) return { at: g.peak.at, hook: `${g.peak.at}: the Gini coefficient${g.id === "after" ? " (after transfers and taxes)" : ""} peaked at ${g.peak.v.toFixed(3)}; by ${g.last.at} it was ${g.last.v.toFixed(3)}.` };
       return f && { at: f.to, hook: `${f.to}: the highest-earning tenth of households averaged ${f.ratio10to1[1].toFixed(1)} times the lowest tenth's income.` };
     },
+  },
+  {
+    slug: "trade-partners",
+    topic: "economy",
+    title: "Who Singapore trades with",
+    kicker: "Trade",
+    teaser: "Every major trading partner as a bubble: what Singapore sells it against what it buys from it, year by year since the 1970s.",
+    entityLabel: "Partner",
+    narrative: (f) => f && [
+      `Each bubble is a trading partner. Left to right is the value of goods Singapore exported to it in the year; bottom to top, the value it imported from it. Bubble area is the two added together. Both axes are on a log scale, so equal distances mean equal multiples.`,
+      f.leaders.first && f.leaders.last ? `The biggest partner by total goods trade was ${the(f.leaders.first.label)} in ${f.leaders.first.at} and ${the(f.leaders.last.label)} in ${f.leaders.last.at}.${f.leaders.changes.length ? ` The top spot changed hands ${f.leaders.changes.length === 1 ? "once" : `${f.leaders.changes.length} times`}: ${list(f.leaders.changes.map((c) => `${the(c.to)} overtook ${the(c.from)} in ${c.at}`))}.` : ""}` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      `The diagonal line is balanced trade: partners below it buy more from Singapore than they sell to it. In ${f.to}, Singapore exported more than it imported with ${f.surplusWith} of the ${f.partners} partners shown.`,
+      f.risers.length ? `Biggest gain in share of the trade shown, ${f.from} to ${f.to}: ${list(f.risers.filter((r) => r.d > 0).map((r) => `${r.label} (${r.a.toFixed(1)}% to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.fallers.length ? `Biggest fall: ${list(f.fallers.filter((r) => r.d < 0).map((r) => `${r.label} (${r.a.toFixed(1)}% to ${r.b.toFixed(1)}%)`))}.` : "",
+      `Exports and imports are drawn against each other, not as cause and effect: a partner's position reflects supply chains, prices and re-exports.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      `Nominal Singapore dollars, not adjusted for inflation or exchange rates.${f.unitInferred ? " The table doesn't state its unit; its totals only make sense in thousands of dollars, so they are scaled to billions on that basis." : ""}`,
+      "Merchandise (goods) only; services trade is not included. Exports include re-exports, goods that pass through Singapore.",
+      `The ${f.partners} largest partners in ${f.to} are drawn${f.dropped ? `; ${f.dropped} smaller ones are left out` : ""}. Regions and totals in the table are used only for colour, never drawn as bubbles.`,
+      "Country names and borders follow the table, which lists some partners differently in different decades.",
+    ],
+    sources: [],
+    spotlight: (f) => {
+      const c = f?.leaders.changes.at(-1);
+      return c ? { at: c.at, hook: `${c.at}: ${the(c.to)} overtook ${the(c.from)} as Singapore's biggest trading partner in goods.` }
+        : f && { at: f.to, hook: `${f.to}: ${the(f.top5[0].label)} was Singapore's biggest trading partner in goods.` };
+    },
+  },
+  {
+    slug: "industries",
+    topic: "economy",
+    title: "What Singapore makes",
+    kicker: "Economy",
+    teaser: "The economy industry by industry, year by year: how factories, ports, banks and shops traded places.",
+    entityLabel: "Industry",
+    entityPlural: "industries",
+    narrative: (f) => f && [
+      `Each bar is an industry's value added in the year: what it produced minus what it used up. Switch to "% of GDP" to see each industry's share of the whole economy, which takes out the growth of everything.`,
+      `${f.top.first} was the largest industry in ${f.from}; ${f.top.last} in ${f.to}.${f.unitKnown ? ` GDP at current prices went from S$${f.gdp.first < 10 ? f.gdp.first.toFixed(1) : formatNumber(Math.round(f.gdp.first))} billion to S$${formatNumber(Math.round(f.gdp.last))} billion.` : ""}`,
+    ],
+    notice: (f) => f && [
+      f.risers.length ? `Biggest gains in share of GDP: ${list(f.risers.map((r) => `${r.label} (${r.a.toFixed(1)}% in ${r.at} to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.fallers.length ? `Biggest falls: ${list(f.fallers.map((r) => `${r.label} (${r.a.toFixed(1)}% in ${r.at} to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.jump ? `The sharpest one-year shift was ${f.jump.label} in ${f.jump.at}: ${f.jump.d > 0 ? "up" : "down"} ${Math.abs(f.jump.d).toFixed(1)} percentage points of GDP.` : "",
+      `A falling share doesn't mean an industry shrank; the others may simply have grown faster. Compare with the value view.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      `Current prices: nominal, not adjusted for inflation.${f.unitInferred ? " The table doesn't state its unit; its GDP total only makes sense in millions of dollars, so it is scaled on that basis." : ""}`,
+      "Shares are of GDP at current market prices, which also includes taxes on products, so industry shares add up to a little under 100%.",
+      "Industry definitions follow Singapore's standard industrial classification and have been revised over the years; the table maps older years onto the current classification.",
+      f.nestRatio != null && f.nestRatio > 1.05 ? "Some rows in the table may be sub-industries of others, so the bars can overlap." : "",
+    ].filter(Boolean),
+    sources: [],
+    spotlight: (f) => f?.jump && { at: f.jump.at, hook: `${f.jump.at}: ${f.jump.label}'s share of the economy ${f.jump.d > 0 ? "jumped" : "fell"} ${Math.abs(f.jump.d).toFixed(1)} points in a single year.` },
   },
 ];
 
