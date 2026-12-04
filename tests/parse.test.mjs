@@ -215,3 +215,10 @@ test("niceTicks always covers the maximum (no line above the top gridline)", () 
     assert.ok(u[0] <= lo && u.at(-1) >= hi, `${lo}..${hi}: ${u}`);
   }
 });
+
+test("four-digit values that look like years are still numbers once another column is the time axis", () => {
+  const recs = [1990, 1991, 1992, 1993].map((y, i) => ({ year: String(y), total_rainfall: String(2000 + i * 50) }));
+  const s = inferSpec(recs, ["year", "total_rainfall"]);
+  assert.equal(s.x, "year"); assert.equal(s.y, "total_rainfall");
+  assert.deepEqual(buildSeries(recs, s).series[0].points.map((p) => p.y), [2000, 2050, 2100, 2150]);
+});

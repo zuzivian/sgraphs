@@ -332,7 +332,10 @@ function inferBase(records, fields, fixed = {}) {
     .sort((a, b) => (TIME_NAME.test(b.id) - TIME_NAME.test(a.id)) || (GRAIN_RANK[a.grain] - GRAIN_RANK[b.grain]));
   const x = fixed.x !== undefined ? (timeCands.some((t) => t.id === fixed.x) ? fixed.x : null) : timeCands[0]?.id || null;
 
-  const numeric = prof.filter((p) => p.id !== x && p.numericRatio >= 0.8 && p.periodRatio < 0.5 && p.unique > 1);
+  // Four-digit values (2100 mm of rain, 1990 visitors) also parse as years; once another column is
+  // the time axis, a year-like column not named like a time column is a number, not a date.
+  const numeric = prof.filter((p) => p.id !== x && p.numericRatio >= 0.8 && p.unique > 1 &&
+    (p.periodRatio < 0.5 || (x && p.grain === "year" && !TIME_NAME.test(p.id))));
   const y = fixed.y && numeric.some((p) => p.id === fixed.y) ? fixed.y : (numeric.find((p) => VALUE_NAME.test(p.id)) || numeric[numeric.length - 1])?.id;
   if (!y) return null;
 
@@ -375,11 +378,12 @@ export function buildSeries(records, spec, { maxSeries = 6, maxCategories = 20 }
     const sName = sField ? String(r[sField] ?? "(blank)") : "";
     if (!groups.has(sName)) groups.set(sName, new Map());
     const g = groups.get(sName);
-    const cell = g.get(key) || { sum: 0, n: 0, x: xv, label };
+    const cell = g.get(key) || { sum: 0, n: 0, x: xv, label, vals: agg === "median" ? [] : null };
     cell.sum += val ?? 0; cell.n++;
+    if (cell.vals && val != null) cell.vals.push(val);
     g.set(key, cell);
   }
-  const value = (c) => (agg === "mean" ? c.sum / c.n : agg === "count" ? c.n : c.sum);
+  const value = (c) => (agg === "mean" ? c.sum / c.n : agg === "count" ? c.n : agg === "median" ? medianOf(c.vals) : c.sum);
   let out = [...groups.entries()].map(([name, g]) => ({
     name,
     points: [...g.values()].map((c) => ({
@@ -407,6 +411,22 @@ export function buildSeries(records, spec, { maxSeries = 6, maxCategories = 20 }
   return { kind: xKind, grain, series: out, foldedSeries: groups.size - out.length, truncated };
 }
 const sumAbs = (s) => s.points.reduce((a, p) => a + Math.abs(p.y), 0);
+
+function medianOf(v) {
+  if (!v?.length) return NaN;
+  const s = v.slice().sort((a, b) => a - b), n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+
+/** How many decimals the source writes for a column ("1.0" -> 1), capped at 3. */
+export function sourceDecimals(records, field, sample = 500) {
+  let d = 0;
+  for (const r of records.slice(0, sample)) {
+    const m = String(r[field] ?? "").trim().match(/\.(\d+)$/);
+    if (m && toNumber(r[field]) != null) d = Math.max(d, m[1].length);
+  }
+  return Math.min(d, 3);
+}
 
 // ---------- search ----------
 
