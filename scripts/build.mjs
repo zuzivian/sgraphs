@@ -7,6 +7,7 @@
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
+import { CONFIG as APP } from "../src/config.js";
 import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable } from "../src/parse.js";
 import { UPSTREAM } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
@@ -144,7 +145,14 @@ if (!process.env.SKIP_FEATURED) {
       const shaped = w ? { records: wideToLong(rows.records, w), fields: ["period", "series", "value"] } : rows;
       const spec = inferSpec(shaped.records, shaped.fields, { prefer: f.prefer });
       const cap = s && (caption(s, f.caption) || caption(s, "auto"));
-      cards[f.id] = s && cap ? s : null;
+      cards[f.id] = s && cap ? { ...s, captionText: cap.text } : null;
+      // Pre-bake the dataset page too: chart-ready rows, newest first, capped like the browser's own load.
+      if (rows.records.length) {
+        const byNewest = rows.records.slice().sort((a, b) => (Number(b._id) || 0) - (Number(a._id) || 0));
+        const keep = byNewest.slice(0, APP.maxRows).map((r) => Object.fromEntries(rows.fields.map((k) => [k, r[k]])));
+        mkdirSync(new URL("data/", out), { recursive: true });
+        writeFileSync(new URL(`data/${encodeURIComponent(f.id)}.json`, out), JSON.stringify({ builtAt: new Date().toISOString(), fields: rows.fields, records: keep, total: rows.total, window: rows.total > keep.length ? "latest" : "all" }));
+      }
       if (cards[f.id]) ok++;
       failsInARow = 0;
       const why = rows.total > rows.records.length ? `only ${rows.records.length} of ${rows.total} rows (over the ${CARD_MAX_ROWS} cap)` : "no chartable numeric series";

@@ -38,7 +38,8 @@ export function renderShelves(root, { signal } = {}) {
     const cfg = FEATURED.find((f) => f.id === li.dataset.id);
     loadCard(cfg.id, (rows) => summarize(rows, { prefer: cfg.prefer, unit: cfg.unit }), { signal }).then((s) => {
       if (signal?.aborted) return;
-      const cap = s && (caption(s, cfg.caption) || caption(s, "auto"));
+      // The build bakes the caption text in; compute it only for cards loaded at runtime.
+      const cap = s && (s.captionText ? { text: s.captionText } : caption(s, cfg.caption) || caption(s, "auto"));
       if (!s || !cap) return drop(li);
       fill(li, cfg, s, cap);
       readyCards.add(cfg.id);

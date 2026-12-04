@@ -27,13 +27,21 @@ export const CONFIG = {
   snapshotUrl: "./catalog.json",
   // Precomputed featured-card summaries written by `npm run build`.
   featuredUrl: "./featured.json",
+  // Chart-ready rows for featured datasets, pre-baked by `npm run build`.
+  prebakedUrl: (id) => `./data/${encodeURIComponent(id)}.json`,
 
-  // Unauthenticated limits are small and reset every 10 s (HTTP 429 when exceeded),
-  // so all requests go one at a time through a single queue spaced this far apart.
-  minIntervalMs: 2200,
+  // Unauthenticated limits are small and reset every 10 s (HTTP 429 when exceeded). The strictest
+  // published figure (datastore search, no key) is 4 calls / 10 s, so allow at most 4 request
+  // starts in any 10.5 s window (sliding): no faster in the long run than the old 2.2 s spacing,
+  // but no stall on the first requests of a page.
+  ratePerWindow: 4,
+  rateWindowMs: 10500,
+  // Background (low-priority) requests may not use the last slots of a window.
+  reservedSlots: 2,
   rowsPageSize: 2500,
   maxRows: 10000,
   catalogTtlMs: 24 * 60 * 60 * 1000,
+  rowsTtlMs: 60 * 60 * 1000,
   // Without a snapshot, never crawl the catalogue: load this many pages, then "Load more".
   initialPages: 3,
   morePages: 3,

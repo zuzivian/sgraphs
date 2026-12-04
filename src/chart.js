@@ -106,7 +106,7 @@ function drawTime(root, data, opts, W) {
         el("rect", { x: bx, y: top, width: Math.max(1, bw - (data.series.length > 1 ? 1 : 2)), height: Math.max(1, bot - top), rx: Math.min(3, bw / 3), fill: color }, svg);
       }
     } else {
-      const d = s.points.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+      const d = linePath(s.points, X, Y, iw);
       el("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
       if (s.points.length <= 40 && iw / s.points.length > 14) for (const p of s.points) el("circle", { cx: X(p.x), cy: Y(p.y), r: 3, fill: color, class: "dot" }, svg);
       // direct end label for <= 4 series on wide screens
@@ -192,6 +192,29 @@ function drawBars(root, data, opts, W) {
     el("rect", { x, y: y + 5, width: Math.max(1, w), height: row - 10, rx: 3, fill: "var(--series-1)" }, grp);
     el("text", { x: X(Math.max(0, p.y)) + 6, y: y + row / 2, dy: "0.32em", class: "val" }, grp).textContent = fmtTick(p.y, opts.unit);
   });
+}
+
+/**
+ * SVG path for a line, thinned to at most ~2 vertices per pixel column (keeping each column's
+ * min and max), so a long monthly series stays cheap to draw without losing its spikes.
+ */
+export function linePath(points, X, Y, widthPx) {
+  const pts = points.length > widthPx * 2 ? thin(points, X, widthPx) : points;
+  return pts.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+}
+function thin(points, X, widthPx) {
+  const out = [];
+  let col = null, lo = null, hi = null, first = null;
+  const flush = () => { if (!first) return; const pair = [lo, hi].sort((a, b) => a.x - b.x); out.push(...(lo === hi ? [lo] : pair)); };
+  for (const p of points) {
+    const c = Math.floor(X(p.x));
+    if (c !== col) { flush(); col = c; lo = hi = first = p; continue; }
+    if (p.y < lo.y) lo = p;
+    if (p.y > hi.y) hi = p;
+  }
+  flush();
+  if (out[out.length - 1] !== points[points.length - 1]) out.push(points[points.length - 1]);
+  return out;
 }
 
 const truncate = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));

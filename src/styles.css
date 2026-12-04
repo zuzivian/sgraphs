@@ -1,4 +1,4 @@
-/* SGraphs: warm plaster paper, deep teal ink, a single red accent. */
+/* SGraphs: warm plaster paper, deep teal ink, a single red accent. Light theme only. */
 :root {
   color-scheme: light;
   --bg: #f6f1e9;
@@ -22,24 +22,7 @@
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #14181b; --surface: #1b2125; --surface-2: #232a2f; --ink: #eef0ee; --ink-2: #b7c0c2; --ink-3: #939da0;
-    --line: #2e373c; --grid: #273035; --brand: #7cc4d1; --brand-ink: #10262c; --accent: #f07a8a; --focus: #6cb8ff; --mark: #5b4a12;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 30px -14px rgb(0 0 0 / 60%);
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #14181b; --surface: #1b2125; --surface-2: #232a2f; --ink: #eef0ee; --ink-2: #b7c0c2; --ink-3: #939da0;
-  --line: #2e373c; --grid: #273035; --brand: #7cc4d1; --brand-ink: #10262c; --accent: #f07a8a; --focus: #6cb8ff; --mark: #5b4a12;
-  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 30px -14px rgb(0 0 0 / 60%);
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-}
+
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -64,8 +47,6 @@ header.site { border-bottom: 1px solid var(--line); background: color-mix(in srg
 .mark { width: 30px; height: 30px; }
 .mark-bg { fill: var(--brand); } .mark-petal { fill: var(--brand-ink); } .mark-dot { fill: var(--accent); }
 .tag { font-size: 0.75rem; color: var(--ink-3); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
-.icon-btn { margin-left: auto; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
-.icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
 
 /* hero + search */
 .hero { padding: 48px 0 20px; position: relative; }
@@ -144,7 +125,10 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .seg span { display: block; padding: 6px 12px; border-radius: 7px; font-size: 0.85rem; color: var(--ink-2); font-weight: 600; }
 .seg input:checked + span { background: var(--surface-2); color: var(--ink); }
 .seg input:focus-visible + span { outline: 3px solid var(--focus); }
-.chart-wrap { position: relative; min-height: 120px; }
+/* Reserve the chart's height up front so the page doesn't jump when it draws. */
+.chart-wrap { position: relative; min-height: 452px; }
+@media (max-width: 559px) { .chart-wrap { min-height: 352px; } }
+.loading-more { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--ink-2); margin: 10px 0 0; }
 .chart-state { display: flex; gap: 8px; align-items: center; color: var(--ink-2); padding: 32px 0; flex-wrap: wrap; }
 .axis-title { margin: 0 0 4px; font-size: 0.8rem; color: var(--ink-2); font-weight: 600; }
 .plot { position: relative; width: 100%; }
