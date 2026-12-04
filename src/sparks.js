@@ -14,3 +14,17 @@ export function sparkFrom(rows, { maxPoints = 60 } = {}) {
   if (pts.length < 3) return { skip: "fewer than 3 points" };
   return { label: s.seriesName || "", from: pts[0].label, to: pts.at(-1).label, points: pts.map((p) => roundSig(p.y)) };
 }
+
+/**
+ * Cache from the previous build's sparks.json: reuse an entry (a sparkline or a recorded skip)
+ * only when the dataset's catalogue lastUpdatedAt is unchanged. Failed fetches are never cached.
+ * Returns { spark } | { skip } | null (fetch it). Pure; exported for tests.
+ */
+export function fromCache(prev, d) {
+  if (!prev || !d.updated) return null;
+  const s = prev.sparks?.[d.id];
+  if (s?.updated && s.updated === d.updated && Array.isArray(s.points)) return { spark: s };
+  const k = prev.skips?.[d.id];
+  if (k?.updated && k.updated === d.updated) return { skip: k.skip };
+  return null;
+}
