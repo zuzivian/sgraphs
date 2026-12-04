@@ -242,11 +242,87 @@ export function wideToLong(records, wide) {
   return out;
 }
 
+// ---------- measure columns ----------
+// Long statistical tables (e.g. SingStat via data.gov.sg: year | level_1 | value) stack several
+// different measures in one value column: births next to fertility rates, % of GDP lines next to
+// each other. Summing or averaging across them produces nonsense, so such a "measure" column must
+// be filtered to one value. A column counts as a measure column when there are several rows per
+// period and its name is a known label column, its labels carry different units, or the typical
+// values of its categories differ by 5x or more.
+const MEASURE_NAME = /^(level_\d+|data_?series|indicator|measure|variable|statistic)$/i;
+const HEADLINE_LABEL = /^(total|all|overall)\b/i;
+
+const unitOf = (label) => (String(label).match(/\(([^)]+)\)\s*$/) || [])[1]?.toLowerCase() || "";
+function median(a) { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; }
+const xKey = (r, x, xKind) => (xKind === "time" ? parsePeriod(r[x])?.t ?? null : String(r[x] ?? ""));
+
+/** Pick the default value for a measure: a preferred match, else a "Total/All/Overall" label, else the first seen. */
+export function pickHeadline(values, prefer) {
+  return (prefer && values.find((v) => prefer.test(v))) ?? values.find((v) => HEADLINE_LABEL.test(String(v).trim())) ?? values[0];
+}
+
+/**
+ * Detect measure columns that must be filtered for (x, y) to mean one thing.
+ * Returns [{ col, values: [in first-seen order], value: default pick }], applied in order.
+ */
+export function measureFilters(records, fields, { x, y, xKind }, { prefer } = {}) {
+  const filters = [];
+  let recs = records;
+  const used = new Set([x, y]);
+  for (let guard = 0; guard < 3; guard++) {
+    // Several rows per period/category?
+    const seen = new Set(); let dup = false;
+    for (const r of recs) { const k = xKey(r, x, xKind); if (k == null) continue; if (seen.has(k)) { dup = true; break; } seen.add(k); }
+    if (!dup) break;
+    let best = null;
+    for (const col of fields) {
+      if (used.has(col)) continue;
+      const groups = new Map();
+      for (const r of recs) {
+        const v = r[col]; if (v == null || v === "") continue;
+        const key = String(v);
+        if (!groups.has(key)) groups.set(key, []);
+        const n = toNumber(r[y]); if (n != null) groups.get(key).push(Math.abs(n));
+      }
+      if (groups.size < 2 || groups.size > 200) continue;
+      const labels = [...groups.keys()];
+      if (labels.every((l) => toNumber(l) != null || parsePeriod(l))) continue; // numeric/date column, not a label
+      const units = new Set(labels.map(unitOf).filter(Boolean));
+      const meds = [...groups.values()].map(median).filter((m) => m > 0);
+      const ratio = meds.length > 1 ? Math.max(...meds) / Math.min(...meds) : 1;
+      const score = (MEASURE_NAME.test(col) ? 3 : 0) + (units.size > 1 ? 2 : 0) + (ratio >= 5 ? 1 : 0);
+      if (score && (!best || score > best.score)) best = { col, labels, score };
+    }
+    if (!best) break;
+    const value = pickHeadline(best.labels, prefer);
+    filters.push({ col: best.col, values: best.labels, value });
+    used.add(best.col);
+    recs = recs.filter((r) => String(r[best.col] ?? "") === value);
+  }
+  return filters;
+}
+
+/** Keep only the records matching every filter. */
+export const applyFilters = (records, filters = []) =>
+  filters.length ? records.filter((r) => filters.every((f) => String(r[f.col] ?? "") === f.value)) : records;
+
 /**
  * Pick sensible defaults for a chart.
  * Returns { x, y, series, xKind: 'time'|'category', type: 'line'|'bar', agg: 'sum'|'mean' } or null.
  */
-export function inferSpec(records, fields) {
+export function inferSpec(records, fields, { prefer } = {}) {
+  if (!records.length || !fields.length) return null;
+  const base = inferBase(records, fields);
+  if (!base) return null;
+  const filters = measureFilters(records, fields, base, { prefer });
+  if (!filters.length) return { ...base, filters };
+  // Re-choose the split among the columns that are not measures, on the filtered rows.
+  const rest = applyFilters(records, filters);
+  const again = inferBase(rest, fields.filter((f) => !filters.some((m) => m.col === f)), { x: base.x, y: base.y });
+  return { ...(again || base), filters, series: again?.series || "" };
+}
+
+function inferBase(records, fields, fixed = {}) {
   if (!records.length || !fields.length) return null;
   const prof = profileColumns(records, fields);
   const by = Object.fromEntries(prof.map((p) => [p.id, p]));
@@ -254,10 +330,10 @@ export function inferSpec(records, fields) {
   const timeCands = prof
     .filter((p) => p.periodRatio >= 0.9 && p.nonEmpty > 0)
     .sort((a, b) => (TIME_NAME.test(b.id) - TIME_NAME.test(a.id)) || (GRAIN_RANK[a.grain] - GRAIN_RANK[b.grain]));
-  const x = timeCands[0]?.id || null;
+  const x = fixed.x !== undefined ? (timeCands.some((t) => t.id === fixed.x) ? fixed.x : null) : timeCands[0]?.id || null;
 
   const numeric = prof.filter((p) => p.id !== x && p.numericRatio >= 0.8 && p.periodRatio < 0.5 && p.unique > 1);
-  const y = (numeric.find((p) => VALUE_NAME.test(p.id)) || numeric[numeric.length - 1])?.id;
+  const y = fixed.y && numeric.some((p) => p.id === fixed.y) ? fixed.y : (numeric.find((p) => VALUE_NAME.test(p.id)) || numeric[numeric.length - 1])?.id;
   if (!y) return null;
 
   const cats = prof.filter((p) => p.id !== x && p.id !== y && p.numericRatio < 0.5 && p.periodRatio < 0.5 && p.unique >= 2);
@@ -268,7 +344,7 @@ export function inferSpec(records, fields) {
     return { x, y, series: s?.id || "", xKind: "time", type: "line", agg: MEAN_NAME.test(y) ? "mean" : "sum", grain: by[x].grain };
   }
   // No time column: bar chart over the best category.
-  const c = cats.sort((a, b) => Math.abs(a.unique - 12) - Math.abs(b.unique - 12))[0];
+  const c = (fixed.x && cats.find((p) => p.id === fixed.x)) || cats.sort((a, b) => Math.abs(a.unique - 12) - Math.abs(b.unique - 12))[0];
   if (!c) return null;
   return { x: c.id, y, series: "", xKind: "category", type: "bar", agg: MEAN_NAME.test(y) ? "mean" : "sum", grain: null };
 }
@@ -280,6 +356,7 @@ export function inferSpec(records, fields) {
  */
 export function buildSeries(records, spec, { maxSeries = 6, maxCategories = 20 } = {}) {
   const { x, y, series: sField, xKind, agg } = spec;
+  records = applyFilters(records, spec.filters);
   const groups = new Map(); // seriesName -> Map(xKey -> {sum, n, label, x})
   let grain = null;
   for (const r of records) {
@@ -373,7 +450,11 @@ export function niceTicks(min, max, count = 5) {
   const step = niceStep((max - min) / count);
   const start = Math.floor(min / step) * step;
   const ticks = [];
-  for (let v = start; v <= max + step * 0.5; v += step) ticks.push(+v.toPrecision(12));
+  // Always end on a tick at or above the maximum, so no mark is drawn past the top gridline.
+  for (let v = start, i = 0; i < 50; v += step, i++) {
+    ticks.push(+v.toPrecision(12));
+    if (v >= max - step * 1e-9) break;
+  }
   return ticks;
 }
 function niceStep(raw) {

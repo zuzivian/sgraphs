@@ -290,6 +290,25 @@ test("deprecated datasets: hidden from default search, opt-in link, flagged on t
   await ctx.close();
 });
 
+test("stacked-measure tables chart one measure, switchable via a Measure select", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.goto(BASE + "#/d/d_fx_births_long");
+  await p.locator("svg.chart path").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#c-m0").inputValue(), "Total Live-Births");
+  assert.equal(await p.locator("label[for=c-m0]").textContent(), "Measure");
+  assert.equal(await p.locator(".legend li").count(), 0, "one measure, no legend");
+  assert.match(await p.locator(".axis-title").textContent(), /^Total Live-Births/);
+  assert.match(await p.locator("#note").textContent(), /stacks 3 different measures/);
+  // y-axis top is near 62,000 births, not births + rates summed
+  const ticks = await p.locator("svg.chart .tick").allTextContents();
+  assert.ok(ticks.includes("60K") || ticks.includes("70K"), ticks.join(","));
+  await p.locator("#c-m0").selectOption("Total Fertility Rate (Per Female)");
+  await p.waitForURL(/m0=Total\+Fertility\+Rate/);
+  await p.waitForFunction(() => /^Total Fertility Rate/.test(document.querySelector(".axis-title")?.textContent || ""));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("footer carries the licence notice", async () => {
   const { p, ctx } = await page(1280);
   await p.goto(BASE);
