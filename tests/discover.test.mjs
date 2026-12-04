@@ -110,3 +110,13 @@ test("sparkFrom: headline series, at most 60 points, 3 significant figures; non-
   assert.ok(sparkFrom(rows("rows-d_fx_directory.json")).skip);
   assert.equal(sparkFrom({ records: [], fields: [] }).skip, "no rows");
 });
+import { fromCache } from "../src/sparks.js";
+test("sparkline cache: reuse only when lastUpdatedAt is unchanged; skips cached too", () => {
+  const prev = { sparks: { a: { updated: "2026-11-01", points: [1, 2, 3] }, old: { points: [1, 2] } }, skips: { b: { updated: "2026-10-01", skip: "no chartable series" } } };
+  assert.deepEqual(fromCache(prev, { id: "a", updated: "2026-11-01" }).spark.points, [1, 2, 3]);
+  assert.equal(fromCache(prev, { id: "a", updated: "2026-12-01" }), null, "updated since -> refetch");
+  assert.equal(fromCache(prev, { id: "b", updated: "2026-10-01" }).skip, "no chartable series");
+  assert.equal(fromCache(prev, { id: "old", updated: "2026-11-01" }), null, "entries without a stamp are refetched");
+  assert.equal(fromCache(null, { id: "a", updated: "x" }), null);
+  assert.equal(fromCache(prev, { id: "a" }), null, "no catalogue date -> refetch");
+});
