@@ -263,6 +263,33 @@ test("dataset page: provenance, citation, API panel, exports and compare", async
   await ctx.close();
 });
 
+test("deprecated datasets: hidden from default search, opt-in link, flagged on their page", async () => {
+  const { p, ctx, errors } = await page(1280);
+  const cat = JSON.parse(fx("catalog-page-1.json"));
+  cat.data.pages = 1;
+  cat.data.datasets.push({ datasetId: "d_fx_old_resale", name: "Resale flat prices 1990-1999 (fixture, deprecated)", managedByAgencyName: "Housing & Development Board", format: "CSV", isDeprecated: true });
+  await p.route("https://api-production.data.gov.sg/**", (r) => {
+    const u = new URL(r.request().url());
+    if (u.pathname.endsWith("/metadata")) return r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ code: 0, data: { datasetId: "d_fx_old_resale", name: "Resale flat prices 1990-1999 (fixture, deprecated)", managedBy: "Housing & Development Board", format: "CSV", isDeprecated: true, datasetSize: 1536000, coverageStart: "1990-01-01", coverageEnd: "1999-12-31" } }) });
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(cat) });
+  });
+  await p.goto(BASE + "#/?q=resale");
+  await p.getByText(/1 deprecated hidden/).waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".results .card").count(), 1);
+  await p.getByRole("link", { name: "Show them" }).click();
+  await p.waitForFunction(() => document.querySelectorAll(".results .card").length === 2);
+  assert.equal(await p.locator(".badge").textContent(), "Deprecated");
+  await p.goto(BASE + "#/d/d_fx_old_resale");
+  await p.locator("#dep-note").waitFor({ timeout: 20000 });
+  const prov = await p.locator("#prov").textContent();
+  assert.match(prov, /Size1\.5 MB/);
+  assert.match(prov, /StatusDeprecated on data\.gov\.sg/);
+  assert.match(prov, /Coverage1 Jan 1990 – 31 Dec 1999/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("footer carries the licence notice", async () => {
   const { p, ctx } = await page(1280);
   await p.goto(BASE);

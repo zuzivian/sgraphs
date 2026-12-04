@@ -16,6 +16,7 @@ export function parseCatalogPage(json) {
       updated: d.lastUpdatedAt || d.lastUpdated || null,
       coverageStart: d.coverageStart || null,
       coverageEnd: d.coverageEnd || null,
+      ...(isDeprecatedRecord(d) ? { deprecated: true } : {}),
     }));
   return { datasets, pages: Number(json.data.pages) || 1 };
 }
@@ -39,8 +40,13 @@ export function parseDatasetMeta(json, id) {
     coverageStart: d.coverageStart || null,
     coverageEnd: d.coverageEnd || null,
     description: typeof d.description === "string" ? d.description.trim() : "",
+    size: Number.isFinite(Number(d.datasetSize)) && d.datasetSize !== null && d.datasetSize !== "" ? Number(d.datasetSize) : null,
+    deprecated: isDeprecatedRecord(d),
   };
 }
+
+/** data.gov.sg marks retired datasets with isDeprecated (metadata) or a non-active status. */
+export const isDeprecatedRecord = (d) => d?.isDeprecated === true || /^deprecated$/i.test(String(d?.status || ""));
 
 /** Only tabular datasets can be charted. */
 export const isChartable = (d) => d.format === "CSV" || d.format === "";
@@ -147,6 +153,15 @@ export function formatPeriod(t, grain) {
 const compact = new Intl.NumberFormat("en-SG", { notation: "compact", maximumFractionDigits: 1 });
 const full = [0, 1, 2, 3].map((d) => new Intl.NumberFormat("en-SG", { maximumFractionDigits: d }));
 /** Format for display: big numbers lose decimals; "compact" shortens 10,000+ to 10K. */
+/** "1.2 MB" style sizes for byte counts. */
+export function formatBytes(n) {
+  if (!Number.isFinite(n) || n < 0) return "";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${i ? n.toFixed(n < 10 ? 1 : 0) : n} ${u[i]}`;
+}
+
 export function formatNumber(n, mode = "full") {
   if (n == null || !Number.isFinite(n)) return "–";
   const a = Math.abs(n);

@@ -164,11 +164,11 @@ async function fetchCatalogPages(current, count, { signal, onProgress }) {
 }
 
 /** Look up one dataset by id (for deep links to datasets not in the loaded catalogue). */
-export async function loadDatasetMeta(id, { signal } = {}) {
+export async function loadDatasetMeta(id, { signal, low = false } = {}) {
   const key = "meta:" + id;
   const cached = cacheGet(key, { kind: "session" });
   if (cached) return cached;
-  const meta = parseDatasetMeta(await getJSON(`${CONFIG.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`, { signal }), id);
+  const meta = parseDatasetMeta(await getJSON(`${CONFIG.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`, { signal, low }), id);
   if (meta) cacheSet(key, meta, { kind: "session" });
   return meta;
 }
@@ -181,18 +181,31 @@ export async function loadRows(id, { signal, onProgress } = {}) {
   const key = "rows:" + id;
   const cached = cacheGet(key, { kind: "session" });
   if (cached) return cached;
+  // Ask for the newest records first (sort=_id desc). Small tables arrive whole either way, and
+  // big ones (e.g. 246k resale transactions) then show their latest rows, not their oldest.
+  // If the API rejects the sort, fall back to its default order and say so.
+  let sorted = true;
+  const url = (offset) => `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}${sorted ? "&sort=" + encodeURIComponent("_id desc") : ""}`;
   const records = [];
   let fields = [], total = 0;
   for (let offset = 0; offset < CONFIG.maxRows; offset += CONFIG.rowsPageSize) {
-    const url = `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}`;
-    const page = parseRows(await getJSON(url, { signal }));
+    let page;
+    try {
+      page = parseRows(await getJSON(url(offset), { signal }));
+    } catch (e) {
+      if (e.name === "AbortError" || !sorted || offset > 0 || !(e.kind === "http" || /Data error|Unexpected/.test(e.message))) throw e;
+      sorted = false; // retry this first page unsorted
+      page = parseRows(await getJSON(url(offset), { signal }));
+    }
     if (!fields.length) fields = page.fields;
     total = page.total;
     records.push(...page.records);
     onProgress?.({ loaded: records.length, total });
     if (page.records.length < CONFIG.rowsPageSize || records.length >= total) break;
   }
-  const value = { records, fields, total, truncated: total > records.length };
+  const truncated = total > records.length;
+  // "latest": the newest records by insertion order; "first": the API's default (oldest) order.
+  const value = { records, fields, total, truncated, window: truncated ? (sorted ? "latest" : "first") : "all" };
   cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
   return value;
 }

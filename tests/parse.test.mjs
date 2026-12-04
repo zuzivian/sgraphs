@@ -176,3 +176,32 @@ test("retryAfterMs honours seconds and HTTP dates, with a cap and a fallback", a
   assert.equal(retryAfterMs(null, 0), 10000);
   assert.equal(retryAfterMs("garbage", 1), 20000);
 });
+
+// ---- shapes confirmed from the live deploy log (Dec 2026) ----
+test("live shape: numeric-typed fields holding strings still chart (RPI)", () => {
+  const { records, fields, total } = parseRows(JSON.parse(readFileSync(new URL("./fixtures/rows-d_fx_live_shape_rpi.json", import.meta.url))));
+  assert.deepEqual(fields, ["quarter", "index"]);
+  assert.equal(total, 5);
+  const s = inferSpec(records, fields);
+  assert.equal(s.x, "quarter"); assert.equal(s.y, "index"); assert.equal(s.grain, "quarter");
+  const b = buildSeries(records, s);
+  assert.deepEqual(b.series[0].points.map((p) => p.y), [24.3, 24.4, 25, 24.7, 24.9]);
+  assert.equal(b.series[0].points[0].label, "1990 Q1");
+});
+test("live shape: metadata keys (managedBy, datasetSize, isDeprecated, coverage)", async () => {
+  const { parseDatasetMeta, formatBytes, isDeprecatedRecord } = await import("../src/parse.js");
+  const m = parseDatasetMeta({ code: 0, data: { datasetId: "d_q", createdAt: "2019-01-01", name: "Resale Flat Prices", collectionIds: ["189"], format: "CSV", lastUpdatedAt: "2026-12-01T10:00:00+08:00", managedBy: "Housing & Development Board", coverageStart: "2017-01-01T00:00:00+08:00", coverageEnd: "2026-11-30T00:00:00+08:00", isDeprecated: false, contactEmails: ["x@example.com"], datasetSize: 23456789, columnMetadata: {} } }, "d_q");
+  assert.deepEqual([m.name, m.agency, m.size, m.deprecated, m.coverageStart.slice(0, 10)], ["Resale Flat Prices", "Housing & Development Board", 23456789, false, "2017-01-01"]);
+  assert.equal(m.description, "", "description is sometimes missing");
+  assert.equal(parseDatasetMeta({ code: 0, data: { name: "Old", isDeprecated: true } }, "d").deprecated, true);
+  assert.equal(formatBytes(23456789), "22 MB");
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.ok(isDeprecatedRecord({ status: "deprecated" }) && !isDeprecatedRecord({ status: "active" }));
+});
+test("catalogue entries carry a deprecated flag only when the API says so", () => {
+  const { datasets } = parseCatalogPage({ code: 0, data: { pages: 1, datasets: [
+    { datasetId: "d_a", name: "A", format: "CSV", isDeprecated: true }, { datasetId: "d_b", name: "B", format: "CSV", status: "active" }] } });
+  assert.equal(datasets[0].deprecated, true);
+  assert.equal("deprecated" in datasets[1], false);
+});

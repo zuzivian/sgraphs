@@ -88,10 +88,17 @@ if (!process.env.SKIP_SMOKE) {
       const metaJson = await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`);
       console.log(`metadata: top=[${keysOf(metaJson)}] data=[${keysOf(metaJson?.data)}]`);
       const meta = parseDatasetMeta(metaJson, id);
-      console.log(`metadata parsed: ${meta ? `"${meta.name}" / ${meta.agency} / ${meta.format}` : "NULL (parser found no name)"}`);
+      console.log(`metadata parsed: ${meta ? `"${meta.name}" / ${meta.agency} / ${meta.format} / size=${meta.size} / deprecated=${meta.deprecated} / coverage=${meta.coverageStart}..${meta.coverageEnd}` : "NULL (parser found no name)"}`);
     } catch (e) { console.log(`metadata FAILED: ${e.message}`); }
     try {
-      const rowsJson = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=50`);
+      let rowsJson;
+      try {
+        rowsJson = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=50&sort=${encodeURIComponent("_id desc")}`);
+        console.log(`sort=_id desc: ACCEPTED (first _id=${rowsJson?.result?.records?.[0]?._id})`);
+      } catch (e) {
+        console.log(`sort=_id desc: REJECTED (${e.message}); retrying unsorted`);
+        rowsJson = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=50`);
+      }
       const r = rowsJson?.result;
       console.log(`datastore_search: top=[${keysOf(rowsJson)}] result=[${keysOf(r)}]`);
       if (r) console.log(`fields=${JSON.stringify((r.fields || []).map((f) => `${f.id}:${f.type}`))} total=${r.total} first=${JSON.stringify(r.records?.[0])?.slice(0, 300)}`);
@@ -116,6 +123,9 @@ if (!process.env.SKIP_FEATURED) {
     if (failsInARow >= 3) { console.log(`SKIP ${f.id} ${f.title}: API unreachable, not trying further cards`); continue; }
     if (datasets.length && !known.has(f.id)) console.log(`WARN ${f.id} not in catalogue snapshot`);
     try {
+      // Deprecated datasets never get a featured card.
+      const meta = parseDatasetMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(f.id)}/metadata`), f.id);
+      if (meta?.deprecated) { cards[f.id] = null; failsInARow = 0; console.log(`HIDE ${f.id} ${f.title}: deprecated on data.gov.sg`); continue; }
       const rows = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(f.id)}&limit=2500`));
       const s = summarize(rows);
       const cap = s && (caption(s, f.caption) || caption(s, "auto"));

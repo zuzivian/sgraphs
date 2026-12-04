@@ -2,7 +2,7 @@ import { CONFIG } from "./config.js";
 import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta } from "./api.js";
 import {
   isChartable, buildIndex, search, inferSpec, buildSeries, detectWide, wideToLong,
-  humanize, guessUnit, formatNumber, formatPeriod, profileColumns,
+  humanize, guessUnit, formatNumber, formatPeriod, profileColumns, formatBytes,
 } from "./parse.js";
 import { renderChart } from "./chart.js";
 import { renderShelves, readyCards } from "./cards.js";
@@ -20,7 +20,8 @@ let chartCleanup = null;
 // ---------- catalogue ----------
 const catalogCtl = new AbortController();
 function setCatalog(list) {
-  state.datasets = list.filter(isChartable);
+  state.datasets = list.filter((d) => isChartable(d) && !d.deprecated);
+  state.deprecated = list.filter((d) => isChartable(d) && d.deprecated);
   state.byId = new Map(state.datasets.map((d) => [d.id, d]));
   state.index = buildIndex(state.datasets);
 }
@@ -161,11 +162,13 @@ function refreshHome() {
   }
   sel.value = agency;
 
-  let pool = state.datasets;
+  // Deprecated datasets are left out of default search; ?deprecated=1 includes them.
+  const withDep = r.params.get("deprecated") === "1";
+  let pool = withDep ? state.datasets.concat(state.deprecated || []) : state.datasets;
   if (agency) pool = pool.filter((d) => d.agency === agency);
   let list, heading;
   if (q.trim()) {
-    list = search(agency ? buildIndex(pool) : state.index, q, 80);
+    list = search(agency || withDep ? buildIndex(pool) : state.index, q, 80);
     heading = `${list.length === 80 ? "Top 80" : list.length} result${list.length === 1 ? "" : "s"} for “${esc(q)}”`;
   } else {
     list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, r.params.has("all") ? 120 : 30);
@@ -185,7 +188,9 @@ function refreshHome() {
       <button type="button" class="btn" id="more">Load more datasets</button>${state.error ? ` <span class="err">${esc(state.error)}</span>` : ""}`;
     $("#more").onclick = loadMore;
   } else {
-    status.textContent = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.`;
+    const dep = state.deprecated?.length || 0;
+    status.innerHTML = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.` +
+      (dep ? ` ${withDep ? `Including ${dep} deprecated. <a href="#/${depLink(false)}">Hide them</a>` : `${dep} deprecated hidden. <a href="#/${depLink(true)}">Show them</a>`}` : "");
   }
 
   $("#results-h").innerHTML = state.datasets.length || !state.loading ? heading : "";
@@ -196,9 +201,16 @@ function refreshHome() {
   }
   ol.innerHTML = list.map((d) => `
     <li><a class="card" href="#/d/${esc(d.id)}">
-      <span class="card-title">${highlight(d.name, q)}</span>
+      <span class="card-title">${highlight(d.name, q)}${d.deprecated ? ` <span class="badge">Deprecated</span>` : ""}</span>
       <span class="card-meta"><span class="agency">${highlight(d.agency, q)}</span>${d.updated ? `<span>Updated ${esc(fmtDate(d.updated))}</span>` : ""}</span>
     </a></li>`).join("") || (state.loading ? skeleton(6) : "");
+}
+
+function depLink(on) {
+  const p = parseHash().params;
+  on ? p.set("deprecated", "1") : p.delete("deprecated");
+  const qs = p.toString();
+  return qs ? "?" + qs : "";
 }
 
 function highlight(text, q) {
@@ -275,6 +287,21 @@ async function renderDataset(r) {
     setTimeout(() => { const b = $("#share"); if (b) b.textContent = "Copy link"; }, 2000);
   };
 
+  // Full metadata (size, deprecation, coverage; title for deep links outside the loaded
+  // catalogue): one low-priority request,
+  // queued behind the rows. Runs even if the rows fail, so provenance still shows.
+  {
+    loadDatasetMeta(r.id, { signal: ctl.signal, low: true }).then((m) => {
+      if (!m || ctl.signal.aborted || !$("#ds-title")) return;
+      state.metaById.set(r.id, m);
+      renderResearch(r.id, lastRows.id === r.id ? lastRows.data : undefined);
+      if (m.deprecated && !$("#dep-note")) $(".ds-head .ds-meta").insertAdjacentHTML("afterend", `<p class="dep-note" id="dep-note" role="note">data.gov.sg marks this dataset as <strong>deprecated</strong>. Check its official page for a newer version.</p>`);
+      if ($("#ds-title").dataset.filled) return;
+      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
+      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
+    }).catch(() => {});
+  }
+
   let data;
   try {
     data = await loadRows(r.id, { signal: ctl.signal, onProgress: ({ loaded, total }) => {
@@ -289,17 +316,6 @@ async function renderDataset(r) {
   if (ctl.signal.aborted) return;
   syncTitle();
   renderResearch(r.id, data);
-  // Deep link to a dataset the loaded catalogue doesn't have: look it up by id (one request).
-  if (!state.byId.get(r.id) && !$("#ds-title")?.dataset.filled) {
-    loadDatasetMeta(r.id, { signal: ctl.signal }).then((m) => {
-      if (!m || ctl.signal.aborted || !$("#ds-title") || $("#ds-title").dataset.filled) return;
-      state.metaById.set(r.id, m);
-      renderResearch(r.id, data);
-      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
-      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
-    }).catch(() => {});
-  }
-
   // Reshape wide (period-as-column) tables into long form.
   let records = data.records, fields = data.fields;
   const wide = detectWide(fields);
@@ -399,7 +415,9 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   chartCleanup = renderChart(holder, built, { type: spec.type, unit, describe });
 
   const notes = [];
-  if (data.truncated) notes.push(`Showing the first ${data.records.length.toLocaleString()} of ${data.total.toLocaleString()} rows; download the CSV for the full set.`);
+  if (data.truncated) notes.push(data.window === "latest"
+    ? `Showing the ${data.records.length.toLocaleString()} most recently added of ${data.total.toLocaleString()} rows; download the CSV for the full set.`
+    : `Showing the first ${data.records.length.toLocaleString()} of ${data.total.toLocaleString()} rows; download the CSV for the full set.`);
   if (built.foldedSeries > 0) notes.push(`${built.foldedSeries} smaller series hidden; showing the ${built.series.length} largest.`);
   if (built.truncated) notes.push("Showing the 20 largest categories.");
   if (wide) notes.push("This table lists periods as columns; it has been reshaped to chart over time.");
@@ -424,9 +442,9 @@ let lastRows = {};
 function renderResearch(id, data) {
   if (!$("#prov")) return;
   if (data) lastRows = { id, data };
-  const m = state.byId.get(id) || state.metaById.get(id) || { id };
+  const m = { id, ...(state.byId.get(id) || state.deprecated?.find((d) => d.id === id) || {}), ...Object.fromEntries(Object.entries(state.metaById.get(id) || {}).filter(([, v]) => v != null && v !== "" && v !== "Unknown agency")) };
   const cov = m.coverageStart || m.coverageEnd ? `${m.coverageStart ? fmtDate(m.coverageStart) : "?"} – ${m.coverageEnd ? fmtDate(m.coverageEnd) : "?"}` : "Not stated";
-  const rows = data ? `${data.total.toLocaleString("en-SG")}${data.truncated ? ` (first ${data.records.length.toLocaleString("en-SG")} loaded here)` : ""}` : "…";
+  const rows = data ? `${data.total.toLocaleString("en-SG")}${data.truncated ? ` (${data.window === "latest" ? "latest" : "first"} ${data.records.length.toLocaleString("en-SG")} loaded here)` : ""}` : "…";
   const item = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
   $("#prov").innerHTML = [
     item("Agency", esc(m.agency || "…")),
@@ -434,6 +452,8 @@ function renderResearch(id, data) {
     item("Dataset ID", `<code>${esc(id)}</code>`),
     item("Coverage", esc(cov)),
     item("Rows", esc(rows)),
+    ...(m.size ? [item("Size", esc(formatBytes(m.size)))] : []),
+    ...(m.deprecated ? [item("Status", "Deprecated on data.gov.sg")] : []),
     item("Official page", `<a href="${esc(CONFIG.datasetPage(id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>`),
     item("Licence", `<a href="https://data.gov.sg/open-data-licence" target="_blank" rel="noopener">Singapore Open Data Licence v1.0</a>`),
   ].join("");

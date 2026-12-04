@@ -75,11 +75,18 @@ its data.gov.sg page.
 - **Surprise me** opens a random featured dataset whose card loaded. **Browse all datasets** shows
   the full list, and search works as before.
 
+**Live response notes** (from the Dec 2026 deploy log): `datastore_search` field types can say
+`numeric` while the values are strings (`"24.3"`, even `"1990-Q1"`), so every value is coerced.
+Dataset metadata includes `managedBy`, `coverageStart`, `coverageEnd`, `datasetSize` and
+`isDeprecated`. Deprecated datasets are left out of featured cards and default search; a
+"Show them" link brings them back, and their pages carry a note.
+
 ## For researchers
 
 Every dataset page shows:
 
-- **Provenance:** agency, last updated, dataset id, coverage, row count, official page and licence.
+- **Provenance:** agency, last updated, dataset id, coverage, row count (and which rows are loaded),
+  size, deprecation status, official page and licence.
 - **Cite this:** APA style, with the date accessed.
 - **Use the API:** the exact `datastore_search` URL, with curl and Python (standard library) snippets.
 - **Download:** the chart as SVG or PNG (title and source line included, colours baked in), the
@@ -105,7 +112,10 @@ Every dataset page shows:
 
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets?page=N`: list all datasets
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets/<id>/metadata`: one dataset, for deep links
-- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>`: rows (at most 4 pages, i.e. 10,000 rows)
+- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>&sort=_id%20desc`: rows,
+  newest records first (at most 4 pages, i.e. 10,000 rows). Big tables such as HDB resale
+  transactions (246k rows) therefore show their **most recently added** rows, and the page says so.
+  If the API rejects `sort`, the app falls back to the default (oldest-first) order and labels that too.
 - The CSV link goes to the dataset's official page (`https://data.gov.sg/datasets/<id>/view`),
   because the download API returns signed URLs that expire after an hour.
 
