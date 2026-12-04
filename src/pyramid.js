@@ -27,7 +27,10 @@ export function mountPyramid(root, data, opts = {}) {
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="pyr-table"></div>`; root.appendChild(table);
   const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod ?? 380, autoplay: opts.autoplay, describe: opts.describe || "Population pyramid" });
   const B = data.bands.length;
-  const max = Math.max(...data.values.flatMap((r) => [...r.M, ...r.F]));
+  // Rate mode (unit "%", e.g. labour-force participation): fixed 0–100 scale, rate wording.
+  const pct = data.value.unit === "%";
+  const max = pct ? 100 : Math.max(...data.values.flatMap((r) => [...r.M, ...r.F]));
+  const fmtV = (v) => (pct ? `${v.toFixed(1)}%` : formatNumber(v));
   let W = 0, parts = null, hover = null, tableAt = -1;
 
   function build() {
@@ -45,9 +48,9 @@ export function mountPyramid(root, data, opts = {}) {
     for (const t of ticks) for (const s of [-1, 1]) {
       const x = cx + s * (mid / 2 + len(t));
       el("line", { x1: x, x2: x, y1: M.t, y2: M.t + B * rowH }, g);
-      el("text", { x, y: M.t + B * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = formatNumber(t, "compact");
+      el("text", { x, y: M.t + B * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = pct ? `${t}%` : formatNumber(t, "compact");
     }
-    el("text", { x: W / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = `${data.value.label} in each 5-year age band (${data.value.unit})`;
+    el("text", { x: W / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = pct ? `${data.value.label} in each age band (%)` : `${data.value.label} in each 5-year age band (${data.value.unit})`;
     el("rect", { x: cx - mid / 2 - 12, y: 7, width: 10, height: 10, rx: 2, class: "pyr-bar sex-m" }, svg);
     el("text", { x: cx - mid / 2 - 18, y: 16, "text-anchor": "end", class: "legend-label sex-m" }, svg).textContent = "Men";
     el("rect", { x: cx + mid / 2 + 2, y: 7, width: 10, height: 10, rx: 2, class: "pyr-bar sex-f" }, svg);
@@ -85,11 +88,18 @@ export function mountPyramid(root, data, opts = {}) {
       r.setAttribute("width", Math.max(0, w).toFixed(1));
       r.classList.toggle("active", hover?.sex === sex && hover?.k === k);
     });
-    const sm = yearSummary(data.values[i]);
-    readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ${formatNumber(Math.round(sm.total))} residents · median age about <b>${sm.median == null ? "–" : sm.median.toFixed(1)}</b> · aged 65+: <b>${sm.over65.toFixed(1)}%</b> · under 15: <b>${sm.under15.toFixed(1)}%</b>`;
+    if (pct) {
+      const r = data.values[i];
+      const gaps = r.M.map((m, k) => [m - r.F[k], k]).sort((a, b) => b[0] - a[0]);
+      const [g, k] = gaps[0];
+      readout.innerHTML = `<b>${esc(data.periods[i])}</b>: widest gap at ages <b>${esc(data.bands[k])}</b>: men ${fmtV(r.M[k])}, women ${fmtV(r.F[k])} (${g.toFixed(1)} points)`;
+    } else {
+      const sm = yearSummary(data.values[i]);
+      readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ${formatNumber(Math.round(sm.total))} residents · median age about <b>${sm.median == null ? "–" : sm.median.toFixed(1)}</b> · aged 65+: <b>${sm.over65.toFixed(1)}%</b> · under 15: <b>${sm.under15.toFixed(1)}%</b>`;
+    }
     if (hover) {
       const v = data.values[i][hover.sex][hover.k];
-      tip.innerHTML = `<strong>${hover.sex === "M" ? "Men" : "Women"} aged ${esc(data.bands[hover.k])}</strong> · ${esc(data.periods[i])}<div><b>${formatNumber(v)}</b> residents</div><div>${data.periods[0]}: ${formatNumber(data.values[0][hover.sex][hover.k])}</div>`;
+      tip.innerHTML = `<strong>${hover.sex === "M" ? "Men" : "Women"} aged ${esc(data.bands[hover.k])}</strong> · ${esc(data.periods[i])}<div><b>${fmtV(v)}</b>${pct ? "" : " residents"}</div><div>${data.periods[0]}: ${fmtV(data.values[0][hover.sex][hover.k])}</div>`;
       tip.style.display = "block";
       const bb = bars[hover.sex][hover.k].r.getBoundingClientRect(), rb = root.getBoundingClientRect();
       tip.style.left = `${Math.min(rb.width - tip.offsetWidth - 4, Math.max(4, bb.left - rb.left + bb.width / 2 - tip.offsetWidth / 2))}px`;
@@ -97,7 +107,7 @@ export function mountPyramid(root, data, opts = {}) {
     }
     if (i !== tableAt) {
       tableAt = i;
-      table.querySelector(".pyr-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Residents by age band, ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Age</th><th scope="col">Men</th><th scope="col">Women</th></tr></thead><tbody>${data.bands.map((b, k) => `<tr><th scope="row">${esc(b)}</th><td>${formatNumber(data.values[i].M[k])}</td><td>${formatNumber(data.values[i].F[k])}</td></tr>`).reverse().join("")}</tbody></table></div>`;
+      table.querySelector(".pyr-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(data.value.label)} by age band, ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Age</th><th scope="col">Men</th><th scope="col">Women</th></tr></thead><tbody>${data.bands.map((b, k) => `<tr><th scope="row">${esc(b)}</th><td>${fmtV(data.values[i].M[k])}</td><td>${fmtV(data.values[i].F[k])}</td></tr>`).reverse().join("")}</tbody></table></div>`;
     }
   });
   const ro = new ResizeObserver(() => { if (Math.round(tl.plot.clientWidth) !== W) { parts = null; W = 0; tl.redraw(); } });
