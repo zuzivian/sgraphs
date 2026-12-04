@@ -78,3 +78,37 @@ export function mapTownRegions(townKeys, uraAreas = null) {
   }
   return { map, log };
 }
+
+/** Douglas–Peucker simplification of one ring of [lon, lat] points. Pure. */
+export function simplifyRing(pts, eps) {
+  if (pts.length < 4) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-12;
+    let worst = -1, wd = 0;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / L; if (d > wd) { wd = d; worst = i; } }
+    if (wd > eps) { keep[worst] = 1; stack.push([a, worst], [worst, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+/**
+ * A small outline of Singapore for record-table maps: every planning area's outer rings,
+ * simplified (eps in degrees, ~90 m by default) and rounded to 4 decimals. Pure.
+ */
+export function outlineFromGeoJson(geo, { eps = 0.0008 } = {}) {
+  const areas = [];
+  for (const f of geo?.features || []) {
+    const g = f.geometry || {};
+    const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+    const rings = [];
+    for (const poly of polys) {
+      const outer = (poly?.[0] || []).map((c) => [c[0], c[1]]);
+      const s = simplifyRing(outer, eps).map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]);
+      if (s.length >= 4) rings.push(s);
+    }
+    if (rings.length) areas.push({ name: f.properties?.PLN_AREA_N || "", rings });
+  }
+  return { areas };
+}

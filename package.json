@@ -10,7 +10,7 @@
     "dev": "node scripts/serve.mjs . 5173",
     "build": "node scripts/build.mjs",
     "preview": "node scripts/serve.mjs dist 4173",
-    "test": "node --test tests/parse.test.mjs tests/catalog.test.mjs tests/insights.test.mjs tests/research.test.mjs tests/storydata.test.mjs tests/resalecounts.test.mjs tests/stories2.test.mjs tests/discover.test.mjs tests/bubbles.test.mjs tests/stories3.test.mjs",
+    "test": "node --test tests/parse.test.mjs tests/catalog.test.mjs tests/insights.test.mjs tests/research.test.mjs tests/storydata.test.mjs tests/resalecounts.test.mjs tests/stories2.test.mjs tests/discover.test.mjs tests/bubbles.test.mjs tests/stories3.test.mjs tests/records.test.mjs",
     "test:e2e": "node --test tests/smoke.test.mjs",
     "fixtures": "node scripts/make-fixtures.mjs"
   }

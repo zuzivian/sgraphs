@@ -7,6 +7,7 @@
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 //   SKIP_STORIES=1            skip pre-building dist/stories/*.json
+//   SKIP_RECORDS=1            skip the record-table step (map outline, bankruptcy shape log, aggregation probe)
 //   SPARKS_N=300              how many Explore cards get a sparkline (0 = none; 1 request each)
 //   SPARKS_CACHE_URL=…        previous sparks.json to reuse unchanged datasets from (default: the
 //                             live site); SPARKS_CACHE_URL=none fetches every sparkline again
@@ -24,7 +25,8 @@ import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
 import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
 import { sparkFrom, fromCache } from "../src/sparks.js";
-import { REGIONS, areasFromGeoJson, mapTownRegions } from "../src/regions.js";
+import { REGIONS, areasFromGeoJson, mapTownRegions, outlineFromGeoJson } from "../src/regions.js";
+import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
 
@@ -184,20 +186,22 @@ async function buildSparks() {
     } catch (e) { console.log(`sparklines cache: ${cacheUrl} unreachable (${e.message}); fetching all`); }
   }
   const sparks = {}, skips = {}, failed = [], skipped = [];
-  let reused = 0;
+  let reused = 0, retried = 0;
+  const counted = [];
   for (const [k, d] of targets.entries()) {
     const hit = fromCache(prev, d);
     if (hit) {
       reused++;
       if (hit.spark) sparks[d.id] = hit.spark;
-      else { skips[d.id] = { updated: d.updated, skip: hit.skip }; skipped.push(`${d.id} (${hit.skip}, cached)`); }
+      else { skips[d.id] = { updated: d.updated, skip: hit.skip, v2: true }; skipped.push(`${d.id} (${hit.skip}, cached)`); }
       continue;
     }
     try {
       const json = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(d.id)}&limit=1000&sort=${encodeURIComponent("_id desc")}`, { only429: true });
       const s = sparkFrom(parseRows(json));
-      if (s.skip) { skipped.push(`${d.id} (${s.skip})`); if (d.updated) skips[d.id] = { updated: d.updated, skip: s.skip }; }
-      else sparks[d.id] = d.updated ? { ...s, updated: d.updated } : s;
+      if (s.skip) { skipped.push(`${d.id} (${s.skip})`); if (d.updated) skips[d.id] = { updated: d.updated, skip: s.skip, v2: true }; }
+      else { sparks[d.id] = d.updated ? { ...s, updated: d.updated } : s; if (s.counted) counted.push(d.id); }
+      if (prev?.skips?.[d.id]?.updated === d.updated) retried++;
     } catch (e) { failed.push(`${d.id} (${e.message.slice(0, 80)})`); }
     if ((k + 1) % 50 === 0) console.log(`sparklines ${k + 1}/${targets.length} (${Math.round((Date.now() - t0) / 1000)} s)`);
   }
@@ -205,6 +209,7 @@ async function buildSparks() {
   writeFileSync(new URL("sparks.json", out), body);
   const okList = targets.filter((d) => sparks[d.id]);
   console.log(`sparklines: attempted=${targets.length} (of N=${SPARKS_N}) ok=${okList.length} failed=${failed.length} skipped=${skipped.length} reused-from-cache=${reused} fetched=${targets.length - reused} time=${Math.round((Date.now() - t0) / 1000)} s`);
+  console.log(`  record tables: ${counted.length} sparklines counted from rows; ${retried} datasets re-fetched because their cached skip predates record counting`);
   console.log(`  per topic (ok/attempted): ${facetCounts(targets, "topic").map(([t, n]) => `${topicLabel(t)} ${okList.filter((d) => d.topic === t).length}/${n}`).join(", ")}`);
   console.log(`  top agencies: ${facetCounts(targets, "agency").slice(0, 6).map(([a, n]) => `${a} ${n}`).join(", ")}`);
   console.log(`  sparks.json: ${body.length} bytes, gzip ${gzipSync(Buffer.from(body)).length}`);
@@ -227,18 +232,30 @@ const formatQ = (t) => formatPeriod(t, "quarter");
  * URA Master Plan 2019 planning area -> region, from the catalogue's planning-area boundary
  * dataset (GeoJSON, fetched via poll-download: ~2 requests). null if it can't be found or read.
  */
+let uraGeoP = null; // { pick, geo } | { pick, error } | null; downloaded once per build
+function uraGeo() {
+  return (uraGeoP ??= (async () => {
+    const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const cands = datasets.filter((d) => !d.deprecated && /master plan 2019 planning area boundary/.test(t(d)));
+    const pick = cands.find((d) => /no sea/.test(t(d))) || cands[0];
+    if (!pick) return null;
+    try {
+      const poll = await get(`https://api-open.data.gov.sg/v1/public/api/datasets/${encodeURIComponent(pick.id)}/poll-download`, { only429: true });
+      const url = poll?.data?.url;
+      if (!url) throw new Error("no download url");
+      const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { pick, geo: await res.json() };
+    } catch (e) { return { pick, error: e }; }
+  })());
+}
 async function uraPlanningAreas(log) {
-  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const cands = datasets.filter((d) => !d.deprecated && /master plan 2019 planning area boundary/.test(t(d)));
-  const pick = cands.find((d) => /no sea/.test(t(d))) || cands[0];
-  if (!pick) { log(`regions: no "Master Plan 2019 Planning Area Boundary" dataset in the catalogue; using the committed table`); return null; }
+  const u = await uraGeo();
+  if (!u) { log(`regions: no "Master Plan 2019 Planning Area Boundary" dataset in the catalogue; using the committed table`); return null; }
+  const pick = u.pick;
   try {
-    const poll = await get(`https://api-open.data.gov.sg/v1/public/api/datasets/${encodeURIComponent(pick.id)}/poll-download`, { only429: true });
-    const url = poll?.data?.url;
-    if (!url) throw new Error("no download url");
-    const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const areas = areasFromGeoJson(await res.json());
+    if (u.error) throw u.error;
+    const areas = areasFromGeoJson(u.geo);
     log(`regions: ${pick.id} "${pick.name}" -> ${areas.size} planning areas`);
     return areas.size ? areas : null;
   } catch (e) { log(`regions: ${pick.id} "${pick.name}" unreadable (${e.message}); using the committed table`); return null; }
@@ -419,5 +436,47 @@ if (!process.env.SKIP_STORIES) {
       for (const l of lines) console.log(`     ${l}`);
       console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
     }
+  }
+}
+
+// ---------- 6. record tables: outline for maps, the bankruptcy table's real shape, aggregation probe ----------
+// Cost: the outline reuses the URA download above (0 requests if the stories ran, else 2);
+// shape 1 request; probe 2 requests.
+if (!process.env.SKIP_RECORDS && datasets.length) {
+  console.log("\n--- record tables ---");
+  const u = await uraGeo();
+  if (u?.geo) {
+    const o = outlineFromGeoJson(u.geo);
+    const body = JSON.stringify({ source: u.pick.id, ...o });
+    writeFileSync(new URL("sg-outline.json", out), body);
+    console.log(`outline: ${u.pick.id} -> ${o.areas.length} areas, ${o.areas.reduce((a, x) => a + x.rings.reduce((b, r) => b + r.length, 0), 0)} points, ${body.length} bytes (gzip ${gzipSync(Buffer.from(body)).length})`);
+  } else console.log(`outline: not written (${u ? u.error?.message : "no planning-area dataset"}); maps draw on a plain frame`);
+  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const bk = datasets.filter((d) => !d.deprecated && /bankruptcy/.test(t(d)));
+  console.log(`bankruptcy tables: ${bk.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+  const target = bk.find((d) => /petition|application/.test(t(d))) || bk[0];
+  if (target) {
+    try {
+      const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(target.id)}&limit=500&sort=${encodeURIComponent("_id desc")}`, { only429: true }));
+      const roles = recordRoles(page.records, page.fields);
+      console.log(`shape ${target.id}: total=${page.total} fields=[${page.fields.join(",")}] inferSpec=${JSON.stringify(inferSpec(page.records, page.fields))}`);
+      // Values of name/ID-like columns are never logged; only the column roles.
+      console.log(`  roles: dates=${roles.dates.map((d) => `${d.id}(${d.grain},${d.ratio.toFixed(2)})`).join(",") || "none"} pairs=${JSON.stringify(roles.pairs)} cats=${roles.cats.map((c) => `${c.id}(${c.unique})`).join(",") || "none"} geo=${JSON.stringify(roles.geo)} postal=${roles.postal} text=${roles.text.map((x) => `${x.id}${x.private ? "(private)" : ""}`).join(",")}`);
+      console.log(`  views: ${recordViews(roles).map((v) => v.id).join(", ")}`);
+      for (const c of roles.cats) console.log(`  category ${c.id}: ${[...new Set(page.records.map((r) => String(r[c.id] ?? "")))].slice(0, 12).join(" | ")}`);
+      for (const d of roles.dates) console.log(`  date ${d.id} samples: ${page.records.slice(0, 3).map((r) => r[d.id]).join(" | ")}`);
+      // Aggregation probe: does the datastore do distinct / SQL for us? Logged only; not used at runtime.
+      const cat = roles.cats[0]?.id || page.fields[0];
+      try {
+        const j = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(target.id)}&fields=${encodeURIComponent(cat)}&distinct=true&limit=50`, { only429: true });
+        const r = parseRows(j);
+        console.log(`  probe distinct=true on ${cat}: ok, ${r.records.length} rows returned, total=${r.total} (a real distinct would return about ${new Set(page.records.map((x) => x[cat])).size}+)`);
+      } catch (e) { console.log(`  probe distinct=true: not available (${e.message.slice(0, 120)})`); }
+      try {
+        const sql = `SELECT "${cat}", COUNT(*) FROM "${target.id}" GROUP BY "${cat}"`;
+        const j = await get(`${UPSTREAM.datastoreBase}/datastore_search_sql?sql=${encodeURIComponent(sql)}`, { only429: true });
+        console.log(`  probe datastore_search_sql: ok, ${JSON.stringify(j).slice(0, 200)}`);
+      } catch (e) { console.log(`  probe datastore_search_sql: not available (${e.message.slice(0, 120)})`); }
+    } catch (e) { console.log(`shape ${target.id}: FAILED ${e.message}`); }
   }
 }

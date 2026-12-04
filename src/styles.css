@@ -381,3 +381,20 @@ select:disabled, input:disabled { opacity: .55; }
 .swatch { width: 12px; height: 12px; border-radius: 50%; background: var(--c); display: inline-block; }
 .race-bar { fill: var(--c, var(--series-1)); }
 .race-row.dim { opacity: 0.3; }
+
+/* ---------- record tables (derived, counted views) ---------- */
+.rec-views { flex-wrap: wrap; }
+.axis-title .derived { font-weight: 400; color: var(--ink-3); }
+.rec-sub { margin: -4px 0 8px; color: var(--ink-3); font-size: 0.85rem; }
+.rec-cov { font-weight: 600; color: var(--ink-2); }
+.rec-why { display: block; margin-top: 4px; color: var(--ink-3); }
+.rec-loading { display: inline-flex; align-items: center; gap: 6px; }
+.rec-cal .cal-off { fill: var(--surface-2); }
+.rec-cal .cal-on, .rec-mapsvg .hex { fill: var(--series-1); }
+.rec-mapsvg .hex { stroke: var(--surface); stroke-width: 0.5; }
+.rec-mapsvg .sg-area { fill: var(--surface-2); stroke: var(--line); stroke-width: 0.6; }
+.rec-mapsvg .sg-frame { fill: var(--surface-2); }
+.rec-map svg, .rec-cal { display: block; max-width: 100%; height: auto; }
+.rec-text { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.rec-text li { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 0.9rem; }
+.rec-priv { color: var(--ink-3); font-style: italic; }

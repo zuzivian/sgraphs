@@ -113,11 +113,23 @@ test("row errors show a message and retry", async () => {
   await ctx.close();
 });
 
-test("datasets with nothing numeric show a clear can't-chart state", async () => {
+test("a directory with no numbers is counted by category and district, never charted as a measure", async () => {
   const { p, ctx, errors } = await page(1280);
   await p.goto(BASE + "#/d/d_fx_directory");
+  await p.locator("#chart .axis-title", { hasText: /Number of records by planning area/ }).waitFor({ timeout: 15000 });
+  assert.match(await p.locator("#chart .axis-title").first().textContent(), /\(counted from the rows\)/);
+  assert.ok(await p.locator("svg.chart g.bar").count() >= 2);
+  assert.deepEqual(await p.locator(".rec-views input").evaluateAll((xs) => xs.map((x) => x.value)), ["category", "district", "text"]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("datasets with nothing to count still show a clear can't-chart state", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.route("https://data.gov.sg/api/action/**", (r) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ success: true, result: { fields: [{ id: "_id" }, { id: "remarks" }], records: [...Array(80)].map((_, i) => ({ _id: i + 1, remarks: `Free text note number ${i}` })), total: 80 } }) }));
+  await p.goto(BASE + "#/d/d_fx_notes");
   await p.getByText(/can’t chart this dataset/).waitFor({ timeout: 15000 });
-  assert.equal(await p.getByRole("link", { name: /Open on data.gov.sg/ }).getAttribute("href"), "https://data.gov.sg/datasets/d_fx_directory/view");
+  assert.equal(await p.getByRole("link", { name: /Open on data.gov.sg/ }).getAttribute("href"), "https://data.gov.sg/datasets/d_fx_notes/view");
   assert.equal(await p.locator("svg.chart").count(), 0);
   assert.ok(await p.locator("#table-view").evaluate((d) => d.open));
   assert.deepEqual(errors, []);
@@ -745,4 +757,103 @@ test("footer carries the licence notice", async () => {
   await p.goto(BASE);
   assert.match(await p.locator("footer").textContent(), /Unofficial\. Data from data\.gov\.sg under the Singapore Open Data Licence v1\.0/);
   await ctx.close();
+});
+
+// ---- record tables: no measure, so the page counts rows ----
+const REC = await import("./fixtures/record-tables.mjs");
+/** Serve a record table through datastore_search with limit/offset/sort like the real API. */
+async function recordPage(width, table, { id = "d_fx_bankruptcy", outline = null } = {}) {
+  const env = await page(width);
+  const calls = [];
+  await env.p.route("https://data.gov.sg/api/action/**", (r) => {
+    const u = new URL(r.request().url());
+    if (u.searchParams.get("resource_id") !== id) return r.fulfill({ status: 404, body: "{}", headers: { "access-control-allow-origin": "*" } });
+    const limit = +u.searchParams.get("limit") || 100, offset = +u.searchParams.get("offset") || 0;
+    calls.push(offset);
+    const rows = /_id desc/.test(u.searchParams.get("sort") || "") ? table.records.slice().reverse() : table.records;
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ success: true, result: { fields: [{ id: "_id" }, ...table.fields.map((f) => ({ id: f }))], records: rows.slice(offset, offset + limit), total: table.records.length } }) });
+  });
+  await env.p.route("**/sg-outline.json", (r) => (outline ? r.fulfill({ contentType: "application/json", body: JSON.stringify(outline) }) : r.fulfill({ status: 404, body: "" })));
+  return { ...env, calls };
+}
+const BIG = REC.bankruptcyTable({ n: 14000 });
+test("record table (bankruptcy-shaped): derived views, honest coverage, count all, URL, privacy", async () => {
+  const { p, ctx, errors, calls } = await recordPage(1280, BIG);
+  await p.goto(BASE + "#/d/d_fx_bankruptcy");
+  await p.locator("#chart .axis-title", { hasText: /Number of records per month, by date of application/ }).waitFor({ timeout: 20000 });
+  await p.waitForFunction(() => /latest 10,000 of 14,000/.test(document.querySelector("#note")?.textContent || ""), null, { timeout: 20000 });
+  assert.match(await p.locator("#chart .axis-title").first().textContent(), /\(counted from the rows\)/);
+  assert.match(await p.locator("#note").textContent(), /is incomplete: the newest record is dated 2026-11-/);
+  assert.deepEqual(await p.locator(".rec-views input").evaluateAll((xs) => xs.map((x) => x.value)), ["time", "calendar", "category", "cat-time", "duration", "text"]);
+  assert.ok(await p.locator("svg.chart path").count() >= 1, "a line for a long span");
+  // Count all: the extra pages only on a click, then the coverage says all.
+  const before = calls.length;
+  await p.getByRole("button", { name: "Count all 14,000 records" }).click();
+  await p.waitForFunction(() => /Counted from all 14,000 records/.test(document.querySelector("#note")?.textContent || ""), null, { timeout: 30000 });
+  assert.equal(calls.length - before, 6, "14,000 rows at 2,500 a page");
+  assert.equal(await p.locator("#prov").getByText(/^14,000$/).count(), 1, "provenance shows every row is loaded");
+  // Switch views by keyboard; the view goes in the URL.
+  await p.locator(".rec-views input[value=time]").focus();
+  await p.keyboard.press("ArrowRight");
+  await p.waitForURL(/view=calendar/);
+  await p.locator("svg.rec-cal").waitFor();
+  assert.ok(await p.locator("svg.rec-cal rect.cal-on").count() > 300);
+  await p.locator(".rec-views input[value=duration]").check();
+  await p.locator("#chart .axis-title", { hasText: /Time from date of application to date of discharge/ }).waitFor();
+  assert.match(await p.locator("#note").textContent(), /lack one of the dates .* left out/);
+  await p.locator(".rec-views input[value=category]").check();
+  await p.locator("#chart .axis-title", { hasText: /Number of records by type of application/ }).waitFor();
+  await p.selectOption("#rec-col", "status");
+  await p.waitForURL(/col=status/);
+  await p.locator(".rec-views input[value=text]").check();
+  await p.getByText(/Values not shown: this column may identify people or cases/).first().waitFor();
+  assert.equal(await p.getByText(/PERSON [A-Z]\d/).count(), 0, "no debtor names anywhere on the chart side");
+  assert.ok(await p.locator("#export").isVisible());
+  // Reload keeps the view.
+  await p.reload();
+  await p.locator("#chart .axis-title", { hasText: /Text and ID columns/ }).waitFor({ timeout: 20000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("record table under 10k rows: counted from all rows, no count-all button; dates only gives day bars", async () => {
+  const { p, ctx, errors } = await recordPage(1280, REC.datesOnlyTable(), { id: "d_fx_events" });
+  await p.goto(BASE + "#/d/d_fx_events");
+  await p.locator("#chart .axis-title", { hasText: /Number of records per day/ }).waitFor({ timeout: 20000 });
+  assert.match(await p.locator("#note").textContent(), /Counted from all 400 records/);
+  assert.equal(await p.getByRole("button", { name: /Count all/ }).count(), 0);
+  assert.ok(await p.locator("svg.chart rect").count() >= 50, "columns for a 60-day span");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("record table with places: hexagon map on the planning-area outline, and postal districts", async () => {
+  const ring = (x, y) => [[x, y], [x + 0.1, y], [x + 0.1, y + 0.08], [x, y + 0.08], [x, y]];
+  const outline = { areas: [{ name: "A", rings: [ring(103.65, 1.3)] }, { name: "B", rings: [ring(103.8, 1.3)] }] };
+  const { p, ctx, errors } = await recordPage(1280, REC.placesTable(), { id: "d_fx_places", outline });
+  await p.goto(BASE + "#/d/d_fx_places");
+  await p.locator("svg.rec-mapsvg polygon.hex").first().waitFor({ timeout: 20000 });
+  assert.equal(await p.locator("svg.rec-mapsvg path.sg-area").count(), 2);
+  assert.match(await p.locator("svg.rec-mapsvg").textContent(), /Outline: URA Master Plan 2019 planning areas/);
+  await p.locator(".rec-views input[value=district]").check();
+  await p.locator("#chart .axis-title", { hasText: /Number of records by postal district/ }).waitFor();
+  assert.match(await p.locator("svg.chart").textContent(), /D01 Raffles Place/);
+  assert.match(await p.locator("#note").textContent(), /districts with no records are not shown/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("record table screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await recordPage(width, BIG);
+    for (const [v, wait] of [["", "svg.chart path"], ["duration", "svg.chart g.bar"], ["calendar", "svg.rec-cal"], ["cat-time", "svg.chart path"]]) {
+      await p.goto(BASE + `#/d/d_fx_bankruptcy${v ? `?view=${v}` : ""}`);
+      await p.locator(wait).first().waitFor({ timeout: 20000 });
+      await p.waitForFunction(() => /latest 10,000/.test(document.querySelector("#note")?.textContent || ""), null, { timeout: 20000 });
+      await p.locator(".panel").screenshot({ path: `${process.env.SCREENSHOTS}/prG-after-records-${v || "time"}-${width}.png` });
+    }
+    await ctx.close();
+    const m = await recordPage(width, REC.placesTable(), { id: "d_fx_places" });
+    await m.p.goto(BASE + "#/d/d_fx_places");
+    await m.p.locator("svg.rec-mapsvg polygon.hex").first().waitFor({ timeout: 20000 });
+    await m.p.locator(".panel").screenshot({ path: `${process.env.SCREENSHOTS}/prG-after-records-map-${width}.png` });
+    await m.ctx.close();
+  }
 });
