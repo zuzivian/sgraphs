@@ -19,7 +19,7 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
@@ -419,6 +419,49 @@ if (!process.env.SKIP_STORIES) {
       log(`bands: ${story.bands.join(", ")}; series used: ${story.stats.seriesUsed}${story.stats.skippedYears.length ? `; years skipped: ${story.stats.skippedYears.join(", ")}` : ""}; missing years: ${story.facts.missingYears.join(", ") || "none"}`);
       log(`overall rate rows found: women=${story.stats.overallFound.women} men=${story.stats.overallFound.men}; all series: ${story.stats.seriesNames.join(" | ")}`);
       return story;
+    },
+    "household-income": async (log) => {
+      // Decile tables: inflation-adjusted levels first, then nominal; household before per-member;
+      // including employer CPF first. Change/growth tables are not levels and are only logged.
+      // Cost: one table fetch per candidate tried (usually 1) + 1 for the Gini.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const all = datasets.filter((d) => !d.deprecated && /household/.test(t(d)) && /income/.test(t(d)) && /decile/.test(t(d)));
+      const isChange = (d) => /\b(change|growth|increase|per cent|percentage)\b/.test(t(d));
+      const rank = (d) => { const m = incomeMeasure(d.name); return (m.real ? 0 : 4) + (m.perMember ? 2 : 0) + (m.cpf === "excluding" ? 1 : 0); };
+      const levels = all.filter((d) => !isChange(d)).sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length);
+      const changes = all.filter(isChange);
+      log(`decile tables: ${all.length} (${levels.length} levels, ${changes.length} change/growth)`);
+      for (const d of levels) log(`  level  ${d.id} "${d.name}" real=${incomeMeasure(d.name).real}`);
+      for (const d of changes) log(`  change ${d.id} "${d.name}" (not used: not a level)`);
+      if (!levels.length) throw new Error("no household income by decile level table in the catalogue snapshot");
+      const ginis = datasets.filter((d) => !d.deprecated && /gini/.test(t(d))).sort((a, b) => (/resident employed households/.test(t(b)) - /resident employed households/.test(t(a))) || a.name.length - b.name.length);
+      log(`gini tables: ${ginis.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      let gini = null;
+      for (const d of ginis.slice(0, 2)) {
+        try { const rows = await fetchAllRows(d.id); gini = { rows, title: d.name, src: d }; log(`gini source: ${d.id} "${d.name}" fields=[${rows.fields.join(",")}] first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 500)}`); break; }
+        catch (e) { log(`gini ${d.id} unreadable: ${e.message}`); }
+      }
+      let last = null;
+      for (const d of levels.slice(0, 4)) {
+        const rows = await fetchAllRows(d.id);
+        log(`trying ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}]`);
+        log(`  first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 700)}`);
+        try {
+          const story = buildIncome({ rows, title: d.name }, gini);
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }, ...(gini && story.stats.gini ? [{ id: gini.src.id, name: gini.src.name, agency: gini.src.agency, role: "Gini coefficient" }] : [])];
+          story.facts.realChangeTables = changes.filter((x) => incomeMeasure(x.name).real).length;
+          log(`income source: ${d.id} "${d.name}"`);
+          log(`layout: ${story.stats.layout}; measure: ${JSON.stringify(story.facts.measure)}; section used: "${story.stats.section}"`);
+          log(`sections: ${story.stats.sections.join(" | ")}; other rows: ${story.stats.others.join(" | ") || "none"}`);
+          log(story.stats.gini ? `gini series used: ${story.stats.gini.chosen.join(" | ")}; not drawn: ${story.stats.gini.dropped.join(" | ") || "none"}; years before the income table: ${story.stats.gini.yearsBefore}${story.facts.gini.scaled ? "; published as 0-100, divided by 100" : ""}` : "gini: none (story has one panel)");
+          log(`missing years: ${story.facts.missingYears.join(", ") || "none"}`);
+          return story;
+        } catch (e) {
+          last = e;
+          log(`tried ${d.id} "${d.name}": ${e.message}`);
+        }
+      }
+      throw last;
     },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });

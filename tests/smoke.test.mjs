@@ -517,6 +517,7 @@ const TL = [
   { slug: "coe", marks: ".lines-svg .line-dot", min: 5, text: /Cat A went from S\$[\d,]+ in Jan 2002 to S\$[\d,]+ in Oct 2026; its highest month was/, notice: /own axis.*doesn't separate those effects/s, last: "Oct 2026", first: "Jan 2002" },
   { slug: "throughput", marks: ".lines-svg .line-dot", min: 2, text: /Changi's lowest month in 2020–22 was \w+ 20\d\d, at \d+% of its 2019 monthly average/, notice: /separate scales/, last: "Sep 2026", first: "Jan 2000" },
   { slug: "women-at-work", marks: ".pyr-bar", min: 24, text: /Overall, women's participation went from [\d.]+% in 1991 to [\d.]+% in 2025/, notice: /The biggest rise for women was at ages/, last: "2025", first: "1991" },
+  { slug: "household-income", marks: ".lines-svg .line-dot", min: 8, text: /From 2000 to 2025, the 1st decile went from S\$[\d,]+ to S\$[\d,]+ \(up \d+%\)/, notice: /separate panels and scales/, last: "2025", first: "2000" },
   { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
 ];
 // Index of the current frame (the ageing slider is in years, so subtract its minimum).
@@ -584,9 +585,11 @@ test("story: shelf shows every story with data; missing story data degrades grac
   const { p, ctx, errors } = await storyPage();
   await p.goto(BASE);
   await p.locator(".story-card .thumb-dot, .story-card rect").first().waitFor({ timeout: 15000 });
-  await p.waitForFunction((n) => document.querySelectorAll(".story-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
-  assert.equal(await p.locator(".story-card").count(), Object.keys(STORY).length);
-  await p.locator('.story-card[data-slug="hdb-towns"] a').click();
+  await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+  assert.equal(await p.locator(".story-card").count() + await p.locator(".week-card").count(), Object.keys(STORY).length, "every story once: in the row or the weekly slot");
+  await p.locator('.story-card a').first().click();
+  await p.waitForURL(/#\/story\//);
+  await p.goto(BASE + "#/story/hdb-towns");
   await p.waitForURL(/#\/story\/hdb-towns/);
   await p.unroute("**/stories/*.json");
   await p.route("**/stories/*.json", (r) => r.fulfill({ status: 404, body: "" }));
@@ -599,8 +602,10 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
   for (const width of [1280, 390]) {
     const { p, ctx } = await storyPage({ reducedMotion: "reduce", width });
     await p.goto(BASE);
-    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
-    if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prE-after-home-${width}.png` });
+    await p.clock.setFixedTime(new Date("2026-12-11T12:00:00Z")); // week 50: visitors-recovery
+    await p.goto(BASE + "#/explore"); await p.goto(BASE);
+    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+    if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prF-after-home-${width}.png` });
     await ctx.close();
   }
   for (const width of [1280, 390]) for (const slug of Object.keys(STORY)) {
@@ -610,7 +615,7 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await p.locator(".story-plot, .bubble-plot").first().focus();
     await p.keyboard.press("End");
     await p.waitForTimeout(300);
-    await storyShot(p, `${["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
+    await storyShot(p, `${slug === "household-income" ? "prF" : ["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
     assert.deepEqual(errors, []);
     await ctx.close();
   }
@@ -856,4 +861,63 @@ test("record table screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await m.p.locator(".panel").screenshot({ path: `${process.env.SCREENSHOTS}/prG-after-records-map-${width}.png` });
     await m.ctx.close();
   }
+});
+
+// ---- Story of the week ----
+const { storyOfWeek, spotlightFor, storyBySlug: storyBy } = await import("../src/stories.js");
+for (const [when, kind] of [["2026-12-04T12:00:00Z", "bubble"], ["2026-12-11T12:00:00Z", "bar race"], ["2027-02-24T12:00:00Z", "lines"]]) {
+  test(`story of the week (${when.slice(0, 10)}, ${kind}): rotates by ISO week, opens paused at its spotlight; no extra requests`, async () => {
+    const { p, ctx, errors, api } = await storyPage();
+    await p.clock.setFixedTime(new Date(when));
+    const { story, week } = storyOfWeek(new Date(when));
+    const sp = spotlightFor(storyBy(story.slug), JSON.parse(STORY[story.slug]));
+    const storyReqs = [];
+    p.on("request", (r) => { if (/\/stories\/[^/]+\.json/.test(r.url())) storyReqs.push(r.url()); });
+    await p.goto(BASE);
+    const card = p.locator("#story-week .week-card");
+    await card.waitFor({ timeout: 15000 });
+    assert.match(await card.textContent(), new RegExp(`Story of the week · week ${week}`));
+    assert.ok((await card.textContent()).includes(sp.hook), "hook from the story's facts");
+    assert.equal(await card.getAttribute("href"), `#/story/${story.slug}?at=${encodeURIComponent(sp.at)}`);
+    assert.equal(await p.locator(`.story-card[data-slug="${story.slug}"]`).count(), 0, "not shown twice");
+    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+    assert.equal(storyReqs.length, Object.keys(STORY).length, "one request per story, the weekly slot adds none");
+    await card.click();
+    await p.waitForURL(new RegExp(`#/story/${story.slug}`));
+    await p.locator("#story-spot:not([hidden])").waitFor({ timeout: 15000 });
+    assert.ok((await p.locator("#story-spot").textContent()).includes(sp.hook));
+    assert.equal(await p.locator(".period-out").textContent(), sp.at, "opens at the spotlight period");
+    await p.waitForTimeout(1200);
+    assert.equal(await p.locator(".period-out").textContent(), sp.at, "and stays paused there");
+    const first = JSON.parse(STORY[story.slug]).periods[0];
+    await p.getByRole("button", { name: `Play from ${first}` }).click();
+    await p.waitForFunction((a) => document.querySelector(".period-out").textContent !== a, sp.at, { timeout: 8000 });
+    assert.equal(api(), 0);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+}
+test("story ?at= with an unknown period falls back to the normal start", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["household-income"] });
+  await p.goto(BASE + "#/story/household-income?at=1850");
+  await p.locator(".lines-svg .line-dot").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.equal(await p.locator("#story-spot").isHidden(), true);
+  assert.equal(await p.locator(".period-out").textContent(), "2000");
+  assert.match(await p.locator(".lines-svg .axis-label").nth(1).textContent(), /Gini coefficient .*axis does not start at 0/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story of the week: if the week's story has no data in the build, the next one in rotation is shown", async () => {
+  const when = "2026-12-04T12:00:00Z";
+  const missing = storyOfWeek(new Date(when)).story.slug;
+  const { p, ctx, errors } = await storyPage({ only: Object.keys(STORY).filter((k) => k !== missing) });
+  await p.clock.setFixedTime(new Date(when));
+  const next = storyOfWeek(new Date(when), undefined, (s) => s.slug !== missing).story;
+  await p.goto(BASE);
+  const card = p.locator("#story-week .week-card");
+  await card.waitFor({ timeout: 15000 });
+  assert.match(await card.getAttribute("href"), new RegExp(`^#/story/${next.slug}\\?at=`));
+  assert.equal(await p.locator(`.story-card[data-slug="${missing}"]`).count(), 0, "missing story's card removed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });

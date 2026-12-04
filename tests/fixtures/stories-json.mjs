@@ -1,8 +1,8 @@
 // Story JSON built from SYNTHETIC tables with the real build-time builders, for e2e tests,
 // screenshots and local preview. Nothing here is real data.
 import { hdbTownTables } from "./hdb-towns-tables.mjs";
-import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable } from "./story-tables.mjs";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr } from "../../src/storydata.js";
+import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable, incomeTables } from "./story-tables.mjs";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr, buildIncome } from "../../src/storydata.js";
 import { REGIONS, mapTownRegions } from "../../src/regions.js";
 
 const builtAt = "2026-12-04T00:00:00Z";
@@ -24,5 +24,9 @@ export function storyFixtures({ sized = true } = {}) {
   const coe = buildCoe(coeTable()); coe.sources = [src("d_fx_coe", "COE Bidding Results (fixture)", "Land Transport Authority")];
   const tt = throughputTables(); const tp = buildThroughput(tt.port, tt.air); tp.sources = [src("d_fx_port", "Container Throughput, Monthly (fixture)", "Maritime and Port Authority of Singapore"), src("d_fx_air", "Changi Airport passengers, Monthly (fixture)", "Civil Aviation Authority of Singapore")];
   const lf = buildLfpr(lfprTable()); lf.sources = [src("d_fx_lfpr", "Resident Labour Force Participation Rate by Age and Sex (fixture)", "Ministry of Manpower")];
-  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
+  const it = incomeTables({ skipYears: [2004] });
+  const inc = buildIncome({ rows: it.income, title: "Average Monthly Household Income From Work (Including Employer CPF Contributions) Among Resident Employed Households by Deciles (fixture)" }, { rows: it.gini, title: "Gini Coefficient Among Resident Employed Households (fixture)" });
+  inc.sources = [src("d_fx_income", "Average Monthly Household Income From Work Among Resident Employed Households by Deciles (fixture)", "Singapore Department of Statistics"), { ...src("d_fx_gini", "Gini Coefficient Among Resident Employed Households (fixture)", "Singapore Department of Statistics"), role: "Gini coefficient" }];
+  inc.facts.realChangeTables = 0;
+  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf, inc].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
 }

@@ -164,6 +164,9 @@ export function mountBarRace(root, data, opts = {}) {
   return {
     destroy() { tl?.destroy(); ro?.disconnect(); },
     get timeline() { return tl; },
+    // Index into data.periods (the % of 2019 view starts later; clamp to it).
+    setPeriod: (i, announce) => tl.setPeriod(Math.max(0, i - views[mode].from), announce),
+    play: () => tl.play(), pause: () => tl.pause(),
     get mode() { return mode; },
     get playing() { return tl.playing; },
     get period() { return tl.period; },
