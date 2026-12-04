@@ -304,3 +304,57 @@ select:disabled, input:disabled { opacity: .55; }
 .thumb-dot.alt { fill: var(--series-2); }
 .src-role { color: var(--ink-3); font-size: 0.85em; }
 .story-controls .seg { display: inline-flex; }
+/* Explore */
+.explore .searchbar { margin: 4px 0 18px; }
+.topic-panel { padding: 16px; }
+.map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.map-crumbs { font-size: 0.95rem; color: var(--ink-2); }
+.treemap { position: relative; list-style: none; margin: 10px 0 0; padding: 0; }
+.treemap > li { position: absolute; padding: 2px; box-sizing: border-box; }
+.tm-cell { width: 100%; height: 100%; border: 0; border-radius: 8px; background: var(--surface-2); color: var(--ink); text-align: left; padding: 10px 12px;
+  display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; font: inherit; overflow: hidden; transition: background .15s; }
+.tm-cell:hover, .tm-cell:focus-visible { background: color-mix(in srgb, var(--brand) 14%, var(--surface-2)); }
+.tm-cell:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.tm-cell.active { background: var(--brand); color: var(--brand-ink); }
+.tm-cell[disabled] { cursor: default; color: var(--ink-3); }
+.tm-label { font-weight: 650; font-size: 0.95rem; line-height: 1.2; }
+.tm-n { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 0.85rem; }
+.tm-cell.active .tm-n { color: var(--brand-ink); }
+.tm-cell.small { padding: 4px 6px; }
+.tm-cell.small .tm-label { font-size: 0.75rem; }
+.tm-cell.small .tm-n { display: none; }
+.facets { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 18px 0 6px; font-size: 0.9rem; font-weight: 600; color: var(--ink-2); }
+.facets select { margin-left: 6px; max-width: 16rem; }
+.facets .check { display: inline-flex; align-items: center; gap: 6px; }
+.ex-card { display: grid; grid-template-columns: 120px 1fr; grid-template-rows: auto auto; column-gap: 14px; align-items: center; }
+.ex-card .spark, .ex-card .spark-ph { grid-row: 1 / 3; width: 120px; height: 32px; }
+.spark polyline { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-ph svg { width: 120px; height: 32px; }
+.spark-ph path { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.spark-ph text { fill: var(--ink-3); font-size: 9px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.chip { background: var(--surface-2); border-radius: 999px; padding: 1px 8px; }
+.more-row { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+.tl { --lw: 34%; position: relative; padding-top: 24px; margin-top: 8px; }
+.tl-axis, .tl-grid { position: absolute; left: calc(var(--lw) + 12px); right: 0; }
+.tl-axis { top: 0; height: 20px; font-size: 0.75rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tl-axis span { position: absolute; transform: translateX(-50%); }
+.tl-grid { top: 22px; bottom: 0; pointer-events: none; }
+.tl-grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); }
+.tl-rows { list-style: none; margin: 0; padding: 0; }
+.tl-row { display: grid; grid-template-columns: var(--lw) 1fr; column-gap: 12px; align-items: center; height: 24px; }
+.tl-name { font-size: 0.8rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; text-decoration: none; }
+.tl-name:hover { text-decoration: underline; }
+.tl-track { position: relative; height: 24px; }
+.tl-bar { position: absolute; top: 6px; height: 12px; border-radius: 3px; background: var(--series-1); }
+.tl-row:hover .tl-bar, .tl-name:focus-visible + .tl-track .tl-bar { background: var(--brand); }
+.facets .seg { display: inline-flex; flex-direction: row; }
+.tm-label { overflow-wrap: normal; }
+.tm-cell.small .tm-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block; }
+.explore .tooltip { position: absolute; }
+@media (max-width: 560px) { .ex-card { grid-template-columns: 1fr; } .ex-card .spark, .ex-card .spark-ph { grid-row: auto; } .tl { --lw: 42%; } .tm-cell { padding: 6px 8px; } .tm-label { font-size: 0.8rem; } }
+#ex-results { position: relative; }
+.time-strip { display: block; position: relative; height: 18px; margin: 2px 9px 0; }
+.story-controls .slider:has(.time-strip) { flex-direction: column; }
+.time-strip .gap { position: absolute; top: 4px; height: 8px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
+.time-strip .gap-label { position: absolute; top: 0; font-size: 0.72rem; color: var(--ink-3); white-space: nowrap; transform: translateX(-50%); background: var(--surface); padding: 0 4px; }
+.gap-note { font-size: 0.85rem; color: var(--ink-2); margin: 4px 0 0; min-height: 1.2em; }

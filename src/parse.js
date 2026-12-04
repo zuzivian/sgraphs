@@ -17,6 +17,10 @@ export function parseCatalogPage(json) {
       coverageStart: d.coverageStart || null,
       coverageEnd: d.coverageEnd || null,
       ...(isDeprecatedRecord(d) ? { deprecated: true } : {}),
+      // Optional list fields, kept only when the response has them (used by discovery facets).
+      ...(Number(d.datasetSize) > 0 ? { size: Number(d.datasetSize) } : {}),
+      ...(typeof d.frequency === "string" && d.frequency ? { frequency: d.frequency } : {}),
+      ...(Array.isArray(d.collectionIds) && d.collectionIds.length ? { collections: d.collectionIds.map(String) } : {}),
     }));
   return { datasets, pages: Number(json.data.pages) || 1 };
 }

@@ -9,6 +9,8 @@ import { renderShelves, readyCards } from "./cards.js";
 import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, download, svgToPNG } from "./research.js";
 import { FEATURED } from "./featured.js";
 import { renderStory, renderStoryShelf } from "./storypage.js";
+import { renderExplore, provenIds } from "./explore.js";
+import { annotate, surprisePool } from "./discover.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -72,12 +74,13 @@ function parseHash() {
   const params = new URLSearchParams(qs);
   const st = path.match(/^\/story\/([\w-]+)/);
   if (st) return { name: "story", slug: st[1], params };
+  if (/^\/explore\/?$/.test(path)) return { name: "explore", params };
   const m = path.match(/^\/d\/([\w-]+)/);
   return m ? { name: "dataset", id: m[1], params } : { name: "home", params };
 }
 function setParams(params, replace = true) {
   const r = parseHash();
-  const base = r.name === "dataset" ? `#/d/${r.id}` : "#/";
+  const base = r.name === "dataset" ? `#/d/${r.id}` : r.name === "explore" ? "#/explore" : "#/";
   const qs = params.toString();
   const url = base + (qs ? "?" + qs : "");
   if (replace) history.replaceState(null, "", url); else location.hash = url;
@@ -92,7 +95,24 @@ function render() {
     const ctl = (routeCtl = new AbortController());
     renderStory(view, r.slug, { signal: ctl.signal }).then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
   } else if (r.name === "dataset") renderDataset(r);
+  else if (r.name === "explore") renderExploreRoute(r);
+  else if (r.params.has("all")) location.replace("#/explore"); // old "Browse all" links
   else renderHome(r);
+}
+
+// ---------- explore ----------
+function exploreStatus() {
+  if (state.loading) return `loading the catalogue${state.progress ? ` (page ${state.progress.page} of ${state.progress.pages})` : "…"}`;
+  if (state.catalog?.nextPage) return "partial catalogue: only part of it is loaded";
+  return "";
+}
+function renderExploreRoute(r) {
+  if (!$("#explore")) { homeMounted = false; homeCtl?.abort(); routeCtl?.abort(); chartCleanup?.(); chartCleanup = null; }
+  renderExplore(view, state.datasets.concat(state.deprecated || []), r.params, {
+    status: exploreStatus(),
+    go: (params, replace) => { const qs = params.toString(); const url = "#/explore" + (qs ? "?" + qs : ""); if (replace) { history.replaceState(null, "", url); render(); } else location.hash = url; },
+  });
+  if (!$("#ex-title").dataset.focused) { $("#ex-title").dataset.focused = "1"; $("#ex-title").focus({ preventScroll: true }); }
 }
 window.addEventListener("hashchange", render);
 
@@ -117,7 +137,7 @@ function renderHome(r) {
         </form>
         <div class="filters">
           <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
-          <a class="btn" href="#/?all=1" id="browse-all">Browse all datasets</a>
+          <a class="btn" href="#/explore" id="browse-all">Explore all datasets</a>
           <label for="agency" class="agency-label">Agency</label>
           <select id="agency"><option value="">All agencies</option></select>
         </div>
@@ -132,8 +152,10 @@ function renderHome(r) {
     renderStoryShelf($("#stories"), { signal: homeCtl.signal });
     renderShelves($("#shelves"), { signal: homeCtl.signal });
     $("#surprise").addEventListener("click", () => {
-      // Only datasets whose card loaded and charted; fall back to the whole featured list.
-      const pool = readyCards.size ? [...readyCards] : FEATURED.map((f) => f.id);
+      // A long-running, chartable, non-deprecated series: ones the build proved chart first, then
+      // the longest histories in the catalogue; before the catalogue loads, a featured card.
+      const pool = state.datasets.length ? surprisePool(annotate(state.datasets), { proven: [...provenIds(), ...readyCards] }).map((d) => d.id)
+        : readyCards.size ? [...readyCards] : FEATURED.map((f) => f.id);
       location.hash = `#/d/${pool[Math.floor(Math.random() * pool.length)]}`;
     });
     const input = $("#q");
@@ -153,11 +175,12 @@ function renderHome(r) {
 
 function refreshHome() {
   const r = parseHash();
+  if (r.name === "explore" && $("#explore")) return renderExploreRoute(r);
   if (r.name !== "home" || !$("#results")) return;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
   // Featured shelves are the default; searching, filtering or "browse all" shows the list.
-  const browsing = Boolean(q.trim() || agency || r.params.has("all"));
+  const browsing = Boolean(q.trim() || agency);
   $("#shelves").hidden = browsing;
   $("#stories").hidden = browsing;
   $("#results-section").hidden = !browsing;
@@ -183,8 +206,8 @@ function refreshHome() {
     list = search(agency || withDep ? buildIndex(pool) : state.index, q, 80);
     heading = `${list.length === 80 ? "Top 80" : list.length} result${list.length === 1 ? "" : "s"} for “${esc(q)}”`;
   } else {
-    list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, r.params.has("all") ? 120 : 30);
-    heading = agency ? `Recently updated from ${esc(agency)}` : "Recently updated";
+    list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, 30);
+    heading = agency ? `Recently updated from ${esc(agency)} · <a href="#/explore?agency=${encodeURIComponent(agency)}">explore all</a>` : "Recently updated";
   }
 
   const status = $("#status");
