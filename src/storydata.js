@@ -58,7 +58,7 @@ export function indexTownQuarter({ records, fields }, { flat = /\b4.?(room|rm)\b
  * figures in fewer than `minCoverage` of the quarters are left out (and named in a footnote) so
  * they don't blink in and out of the animation.
  */
-export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8, minCoverage = 0.5, counts = null } = {}) {
+export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8, minCoverage = 0.5, counts = null, groups = null } = {}) {
   const R = indexTownQuarter(resale, { value: /price/i });
   const L = indexTownQuarter(rent, { value: /rent/i });
   const fromT = Date.UTC(from, 0, 1);
@@ -98,7 +98,8 @@ export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8, minC
       continue;
     }
     const gaps = values.length - n;
-    entities.push({ id: k, label: label(k), values, ...(gaps ? { gaps } : {}) });
+    const group = groups?.of.get(k);
+    entities.push({ id: k, label: label(k), values, ...(gaps ? { gaps } : {}), ...(group ? { group } : {}) });
   }
   dropped.sort((a, b) => a.town.localeCompare(b.town));
   const periods = quarters.map((t) => formatPeriod(t, "quarter"));
@@ -115,6 +116,9 @@ export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8, minC
     size,
     guides: [0.03, 0.04, 0.05].map((g) => ({ kind: "yield", value: g, label: `${Math.round(g * 100)}% gross yield` })),
     footnotes,
+    // Colour category: only the groups actually drawn, in their fixed order (colour follows the
+    // group, never the rank). No groups -> one colour, and the legend says so.
+    groups: groups ? { label: groups.label, items: groups.items.filter((g) => entities.some((e) => e.group === g.id)), ...(entities.some((e) => !e.group) ? { unmapped: entities.filter((e) => !e.group).map((e) => e.label) } : {}) } : null,
     facts: hdbFacts(periods, entities),
     stats: { periods: periods.length, entities: entities.length, townsSeen: allKeys.size, rowsUsed: { resale: R.used, rent: L.used }, dropped, merged, sized: sizeOk },
   };
@@ -215,10 +219,23 @@ export function buildVisitors(rows, { from = 2008, minBase = 100000, threshold =
   const months = [...series.get(total.label).keys()].filter((t) => t >= fromT).sort((a, b) => a - b);
   const periods = months.map((t) => formatPeriod(t, "month"));
   const base = (s) => Array.from({ length: 12 }, (_, m) => s.get(Date.UTC(2019, m, 1)) ?? null);
+  // World region of each country = the region row it sits under (the table lists each region,
+  // then its countries). Used for colour only; regions are never ranked.
+  const regionOf = new Map(); let cur = null;
+  for (const c of classes) { if (c.kind === "region") cur = c.label; else if (c.kind === "country" && cur) regionOf.set(c.label, cur); }
+  const slug = (l) => l.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const entities = countries.map(({ label }) => {
     const s = series.get(label);
-    return { id: label, label, values: months.map((t) => s.get(t) ?? null), base2019: base(s) };
+    return { id: label, label, values: months.map((t) => s.get(t) ?? null), base2019: base(s), ...(regionOf.has(label) ? { group: slug(regionOf.get(label)) } : {}) };
   }).filter((e) => e.values.some((v) => v != null));
+  let regionItems = classes.filter((c) => c.kind === "region" && entities.some((e) => e.group === slug(c.label))).map((c) => ({ id: slug(c.label), label: c.label }));
+  // At most 7 hues (plus a neutral "Other"): the smallest regions by 2019 arrivals are folded.
+  if (regionItems.length > 7) {
+    const size = (id) => entities.filter((e) => e.group === id).reduce((a, e) => a + e.base2019.reduce((x, v) => x + (v || 0), 0), 0);
+    const keep = new Set(regionItems.map((r) => r.id).sort((a, b) => size(b) - size(a)).slice(0, 6));
+    for (const e of entities) if (e.group && !keep.has(e.group)) e.group = "other";
+    regionItems = [...regionItems.filter((r) => keep.has(r.id)), { id: "other", label: "Other regions" }];
+  }
   const totalValues = months.map((t) => series.get(total.label).get(t) ?? null);
   // Sanity: regions should add up to the total; countries can't exceed it.
   const regions = classes.filter((c) => c.kind === "region");
@@ -233,6 +250,7 @@ export function buildVisitors(rows, { from = 2008, minBase = 100000, threshold =
     slug: "visitors-recovery", kind: "barrace", periods, entities,
     total: { label: total.label, values: totalValues, base2019: base(series.get(total.label)) },
     value: { label: "Visitor arrivals in the month", unit: "visitors" },
+    groups: regionItems.length ? { label: "World region (as grouped in the table)", items: regionItems } : null,
     recovery: { label: "Arrivals as % of the same month in 2019", unit: "%", threshold },
     facts,
     stats: { periods: periods.length, entities: entities.length, classes, regionGap },

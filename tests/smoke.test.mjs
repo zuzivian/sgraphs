@@ -427,6 +427,76 @@ test("story: reduced motion means no autoplay and whole-period steps", async () 
   await ctx.close();
 });
 
+test("story hdb-towns: labels without overlaps; highlight via picker, click and URL; region legend", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.goto(BASE + "#/story/hdb-towns?hl=punggol,bishan");
+  await p.locator(".bubble").first().waitFor({ timeout: 15000 });
+  // URL highlight restored: two chips, those labels always on, others dimmed.
+  assert.equal(await p.locator(".hl-chip").count(), 2);
+  assert.match(await p.locator(".hl-chips").textContent(), /Punggol.*Bishan/);
+  await p.locator(".bubble-plot").focus(); await p.keyboard.press("End");
+  assert.equal(await p.locator('.bubble[data-id="PUNGGOL"].active').count(), 1);
+  assert.ok(await p.locator(".bubble.dim").count() >= 15, "non-highlighted bubbles dimmed");
+  assert.equal(await p.locator(".trail").count(), 2, "one trail per highlight");
+  const boxes = await p.$$eval(".bubble-label", (ts) => ts.filter((t) => t.getAttribute("visibility") === "visible").map((t) => { const b = t.getBBox(); return [b.x, b.y, b.width, b.height, t.textContent]; }));
+  assert.ok(boxes.length >= 8, `labels shown: ${boxes.length}`);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const [a, b] = [boxes[i], boxes[j]];
+    assert.ok(!(a[0] < b[0] + b[2] - 0.5 && a[0] + a[2] > b[0] + 0.5 && a[1] < b[1] + b[3] - 0.5 && a[1] + a[3] > b[1] + 0.5), `${a[4]} overlaps ${b[4]}`);
+  }
+  assert.ok(boxes.some((b) => b[4] === "Punggol") && boxes.some((b) => b[4] === "Bishan"), "highlighted labels always visible");
+  // Picker adds a third; a fourth replaces the oldest (max 3); URL follows.
+  await p.getByLabel("Highlight town").fill("Bedok"); await p.getByLabel("Highlight town").press("Enter");
+  await p.getByLabel("Highlight town").dispatchEvent("change");
+  await p.waitForFunction(() => document.querySelectorAll(".hl-chip").length === 3);
+  assert.match(p.url(), /hl=punggol%2Cbishan%2Cbedok/);
+  await p.locator('.bubble[data-id="YISHUN"]').click();
+  await p.waitForFunction(() => /yishun/.test(location.hash) && !/punggol/.test(location.hash));
+  assert.equal(await p.locator(".hl-chip").count(), 3);
+  await p.getByRole("button", { name: "Clear" }).click();
+  await p.waitForFunction(() => !/hl=/.test(location.hash));
+  assert.equal(await p.locator(".bubble.dim").count(), 0);
+  // Legend: colour per URA region; clicking one highlights it and goes in the URL.
+  assert.equal(await p.locator(".legend-item").count(), 5);
+  assert.match(await p.locator(".group-legend").textContent(), /URA planning region:.*Central.*East.*North.*North-East.*West/);
+  await p.locator('.legend-item[data-group="east"]').click();
+  await p.waitForFunction(() => /group=east/.test(location.hash));
+  assert.equal(await p.locator('.legend-item[data-group="east"]').getAttribute("aria-pressed"), "true");
+  const eastDim = await p.locator('.bubble[data-group="east"].dim').count(), otherDim = await p.locator('.bubble:not([data-group="east"]).dim').count();
+  assert.equal(eastDim, 0); assert.ok(otherDim >= 15);
+  const fills = await p.$$eval(".bubble", (cs) => new Set(cs.map((c) => getComputedStyle(c).fill)).size);
+  assert.ok(fills >= 5, `distinct region colours: ${fills}`);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story visitors-recovery: bars coloured by world region; legend highlights a region", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["visitors-recovery"] });
+  await p.goto(BASE + "#/story/visitors-recovery");
+  await p.locator(".race-row").first().waitFor({ timeout: 15000 });
+  assert.match(await p.locator(".race-legend").textContent(), /World region.*Southeast Asia.*Oceania/);
+  await p.locator('.race-legend .legend-item[data-group="oceania"]').click();
+  await p.waitForFunction(() => /group=oceania/.test(location.hash));
+  await p.locator(".story-plot").focus(); await p.keyboard.press("End");
+  assert.equal(await p.locator('.race-row[data-group="oceania"].dim').count(), 0);
+  assert.ok(await p.locator(".race-row.dim[visibility=visible]").count() >= 5);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("bubble screenshots with labels and a highlight (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await storyPage({ reducedMotion: "reduce", width, only: ["hdb-towns"] });
+    await p.goto(BASE + "#/story/hdb-towns?hl=punggol,queenstown");
+    await p.locator(".bubble").first().waitFor({ timeout: 15000 });
+    await p.locator(".bubble-plot").focus(); await p.keyboard.press("End"); await p.waitForTimeout(300);
+    await p.locator("#story-chart").screenshot({ path: `${process.env.SCREENSHOTS}/prD-after-hdb-${width}.png` });
+    await p.goto(BASE + "#/story/hdb-towns?group=central");
+    await p.waitForTimeout(400);
+    await p.locator(".bubble-plot").focus(); await p.keyboard.press("End"); await p.waitForTimeout(300);
+    await p.locator("#story-chart").screenshot({ path: `${process.env.SCREENSHOTS}/prD-after-hdb-legend-${width}.png` });
+    await ctx.close();
+  }
+});
+
 // The three timeline stories share one controller; each is checked for play/pause, keyboard,
 // reduced motion, its computed text and its own chart marks.
 const TL = [

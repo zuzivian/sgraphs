@@ -24,6 +24,8 @@ import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
 import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
 import { sparkFrom, fromCache } from "../src/sparks.js";
+import { REGIONS, areasFromGeoJson, mapTownRegions } from "../src/regions.js";
+import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
 
 const out = new URL("../dist/", import.meta.url);
@@ -221,6 +223,26 @@ if (SPARKS_N > 0) await buildSparks().catch((e) => console.log(`SKIP sparklines:
  * story keeps constant-size bubbles) unless 2008-2016 are complete.
  */
 const formatQ = (t) => formatPeriod(t, "quarter");
+/**
+ * URA Master Plan 2019 planning area -> region, from the catalogue's planning-area boundary
+ * dataset (GeoJSON, fetched via poll-download: ~2 requests). null if it can't be found or read.
+ */
+async function uraPlanningAreas(log) {
+  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const cands = datasets.filter((d) => !d.deprecated && /master plan 2019 planning area boundary/.test(t(d)));
+  const pick = cands.find((d) => /no sea/.test(t(d))) || cands[0];
+  if (!pick) { log(`regions: no "Master Plan 2019 Planning Area Boundary" dataset in the catalogue; using the committed table`); return null; }
+  try {
+    const poll = await get(`https://api-open.data.gov.sg/v1/public/api/datasets/${encodeURIComponent(pick.id)}/poll-download`, { only429: true });
+    const url = poll?.data?.url;
+    if (!url) throw new Error("no download url");
+    const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const areas = areasFromGeoJson(await res.json());
+    log(`regions: ${pick.id} "${pick.name}" -> ${areas.size} planning areas`);
+    return areas.size ? areas : null;
+  } catch (e) { log(`regions: ${pick.id} "${pick.name}" unreadable (${e.message}); using the committed table`); return null; }
+}
 async function resaleCounts(log) {
   let frozenJson = null;
   if (existsSync(FROZEN_FILE)) {
@@ -276,7 +298,12 @@ if (!process.env.SKIP_STORIES) {
       const [resaleId, rentId] = STORIES.find((s) => s.slug === "hdb-towns").sources.map((x) => x.id);
       const resale = await fetchAllRows(resaleId), rent = await fetchAllRows(rentId);
       const rc = process.env.SKIP_RESALE_COUNTS ? null : await resaleCounts(log).catch((e) => { log(`resale counts FAILED: ${e.message}; bubbles stay constant-size`); return null; });
-      const story = buildHdbTowns(resale, rent, { from: 2008, counts: rc?.quarters || null });
+      const tf = (rows) => rows.fields.find((f) => /town/i.test(f));
+      const keys = [...new Set([...resale.records.map((r) => r[tf(resale)]), ...rent.records.map((r) => r[tf(rent)])].map(townKey).filter(Boolean))].sort();
+      const regions = mapTownRegions(keys, await uraPlanningAreas(log));
+      for (const x of regions.log) if (x.source !== "ura" || x.note) log(`region ${x.town}: ${x.region || "UNMAPPED"} (${x.source}${x.note ? `; ${x.note}` : ""})`);
+      log(`regions: ${regions.log.filter((x) => x.source === "ura").length} towns from URA, ${regions.log.filter((x) => x.source === "table").length} from the committed table, ${regions.log.filter((x) => x.source === "unmapped").length} unmapped`);
+      const story = buildHdbTowns(resale, rent, { from: 2008, counts: rc?.quarters || null, groups: { label: "URA planning region", items: REGIONS, of: regions.map } });
       if (rc && !story.stats.sized) log(`bubble size: constant, because counts are missing for ${story.periods.filter((p) => ![...rc.quarters.keys()].some((t) => formatQ(t) === p)).join(", ")}`);
       if (story.stats.sized) {
         story.sources = rc.sources;

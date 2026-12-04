@@ -1,0 +1,80 @@
+// HDB town -> URA planning region, for colouring the HDB towns story.
+//
+// Source of truth: URA Master Plan 2019 planning areas (each planning area belongs to one of five
+// planning regions). At build time scripts/build.mjs looks the dataset up in the catalogue and
+// checks every town against it (logged). HDB towns mostly share a name with a URA planning area;
+// the table below covers every town HDB publishes, and the EXCEPTIONS are towns whose HDB name is
+// not a single planning area name:
+//   - "Kallang/Whampoa" is HDB's town; the planning area is "Kallang".
+//   - "Central Area" (or "Central") is HDB's name for the city centre; it spans several Central
+//     Region planning areas (Downtown Core, Outram, Rochor, Museum, Singapore River, ...).
+import { townKey } from "./storydata.js";
+
+export const REGIONS = [
+  { id: "central", label: "Central" },
+  { id: "east", label: "East" },
+  { id: "north", label: "North" },
+  { id: "north-east", label: "North-East" },
+  { id: "west", label: "West" },
+];
+
+/** HDB town (townKey) -> planning area name as URA spells it, where they differ. */
+export const TOWN_TO_AREA = { KALLANGWHAMPOA: "KALLANG", CENTRAL: null };
+/** Committed fallback/cross-check: planning region of every HDB town (URA MP2019). */
+export const TOWN_REGION = {
+  ANGMOKIO: "north-east", BEDOK: "east", BISHAN: "central", BUKITBATOK: "west", BUKITMERAH: "central",
+  BUKITPANJANG: "west", BUKITTIMAH: "central", CENTRAL: "central", CHOACHUKANG: "west", CLEMENTI: "west",
+  GEYLANG: "central", HOUGANG: "north-east", JURONGEAST: "west", JURONGWEST: "west", KALLANGWHAMPOA: "central",
+  LIMCHUKANG: "north", MARINEPARADE: "central", PASIRRIS: "east", PUNGGOL: "north-east", QUEENSTOWN: "central",
+  SEMBAWANG: "north", SENGKANG: "north-east", SERANGOON: "north-east", TAMPINES: "east", TENGAH: "west",
+  TOAPAYOH: "central", WOODLANDS: "north", YISHUN: "north",
+};
+
+/** "NORTH-EAST REGION" / "North East" -> "north-east"; null if not one of the five. */
+export function regionId(name) {
+  const s = String(name || "").toLowerCase().replace(/\bregion\b/, "").replace(/[^a-z]+/g, " ").trim();
+  const id = s === "north east" ? "north-east" : s;
+  return REGIONS.some((r) => r.id === id) ? id : null;
+}
+
+/**
+ * Planning area -> region from a URA MP2019 planning-area GeoJSON. Reads PLN_AREA_N / REGION_N
+ * either as plain properties or from the KML-style HTML "Description" table data.gov.sg uses.
+ * Returns Map(areaKey -> regionId). Pure; exported for tests.
+ */
+export function areasFromGeoJson(geo) {
+  const out = new Map();
+  for (const f of geo?.features || []) {
+    const p = f.properties || {};
+    let area = p.PLN_AREA_N, region = p.REGION_N;
+    if ((!area || !region) && typeof p.Description === "string") {
+      const cell = (k) => (p.Description.match(new RegExp(`<th>\\s*${k}\\s*</th>\\s*<td>([^<]*)</td>`, "i")) || [])[1];
+      area ||= cell("PLN_AREA_N"); region ||= cell("REGION_N");
+    }
+    const id = regionId(region);
+    if (area && id) out.set(townKey(area), id);
+  }
+  return out;
+}
+
+/**
+ * Region for each town key. URA areas (when available) decide; the committed table fills the
+ * exceptions and any gap. Every town comes back with a source and, when relevant, a note:
+ * { map: Map(townKey -> regionId), log: [{ town, region, source: "ura"|"table"|"unmapped", note }] }.
+ */
+export function mapTownRegions(townKeys, uraAreas = null) {
+  const map = new Map(), log = [];
+  for (const k of townKeys) {
+    const area = k in TOWN_TO_AREA ? TOWN_TO_AREA[k] : k;
+    const fromUra = uraAreas && area ? uraAreas.get(townKey(area)) : null;
+    const fromTable = TOWN_REGION[k] || null;
+    if (fromUra) {
+      map.set(k, fromUra);
+      log.push({ town: k, region: fromUra, source: "ura", note: area !== k ? `via planning area ${area}` : fromTable && fromTable !== fromUra ? `table said ${fromTable}` : "" });
+    } else if (fromTable) {
+      map.set(k, fromTable);
+      log.push({ town: k, region: fromTable, source: "table", note: uraAreas ? (area ? `no URA planning area named ${area}` : "spans several URA planning areas") : "URA dataset not available" });
+    } else log.push({ town: k, region: null, source: "unmapped", note: "not in URA areas or the committed table" });
+  }
+  return { map, log };
+}

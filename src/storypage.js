@@ -1,7 +1,7 @@
 // Story pages (#/story/<slug>) and the home-page Stories shelf. Story data is static JSON
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
 import { STORIES, storyBySlug } from "./stories.js";
-import { mountBubble } from "./bubble.js";
+import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
 import { mountHeatmap } from "./heatmap.js";
@@ -115,7 +115,14 @@ export async function renderStory(view, slug, { signal } = {}) {
   const span = `${d.periods[0]} to ${d.periods.at(-1)}`;
   const mount = { bubble: mountBubble, barrace: mountBarRace, pyramid: mountPyramid, heatmap: mountHeatmap, lines: mountLines }[d.kind] || mountBubble;
   const describe = d.kind === "bubble" || !d.kind ? `${s.title}: ${d.x.label} against ${d.y.label}, ${span}` : `${s.title}, ${span}`;
-  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe });
+  // Highlights and legend filters live in the URL (?hl=punggol,bishan&group=east) so a view can be shared.
+  const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
+  const state = decodeHighlight(params(), d);
+  const onState = (st) => {
+    const qs = encodeHighlight(params(), st).toString();
+    history.replaceState(null, "", `#/story/${slug}${qs ? `?${qs}` : ""}`);
+  };
+  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState });
   return () => chart.destroy();
 }
 const $ = (s) => document.querySelector(s);

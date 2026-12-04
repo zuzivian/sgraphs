@@ -32,6 +32,23 @@ export function mountBarRace(root, data, opts = {}) {
   root.innerHTML = "";
   root.appendChild(wrap);
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
+  // Colour = world region (from the table's own grouping); the legend highlights regions.
+  const groupItems = data.groups?.items || [];
+  const gIndex = new Map(groupItems.map((g, k) => [g.id, k]));
+  const colourOf = (id) => (id === "other" ? "var(--ink-3)" : gIndex.has(id) ? `var(--series-${(gIndex.get(id) % 8) + 1})` : "var(--series-1)");
+  let groupsOn = new Set((opts.state?.groups || []).filter((g) => gIndex.has(g)));
+  const legend = document.createElement("div"); legend.className = "group-legend race-legend"; legend.setAttribute("role", "group"); legend.setAttribute("aria-label", data.groups?.label || "Colour");
+  root.insertBefore(legend, wrap);
+  function renderLegend() {
+    legend.innerHTML = groupItems.length
+      ? `<span class="legend-title">${esc(data.groups.label)}:</span>` + groupItems.map((g) => `<button type="button" class="legend-item" data-group="${esc(g.id)}" aria-pressed="${groupsOn.has(g.id)}"><span class="swatch" style="--c:${colourOf(g.id)}" aria-hidden="true"></span>${esc(g.label)}</button>`).join("")
+      : `<span class="note">One colour: the table doesn't group these countries.</span>`;
+    legend.querySelectorAll(".legend-item").forEach((b) => b.addEventListener("click", () => {
+      const g = b.dataset.group; groupsOn.has(g) ? groupsOn.delete(g) : groupsOn.add(g);
+      renderLegend(); tl?.redraw(); opts.onState?.({ hl: [], groups: [...groupsOn] });
+    }));
+  }
+  renderLegend();
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this month</summary><div class="race-table"></div>`; root.appendChild(table);
 
   function mount(keepLabel) {
@@ -78,8 +95,8 @@ export function mountBarRace(root, data, opts = {}) {
     const bars = new Map();
     const layer = el("g", {}, svg);
     for (const e of V.entities) {
-      const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden" }, layer);
-      const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar" }, gg);
+      const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden", ...(e.group ? { "data-group": e.group } : {}) }, layer);
+      const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar", style: `--c:${colourOf(e.group)}` }, gg);
       const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); name.textContent = e.label;
       const val = el("text", { dy: "0.32em", class: "race-val" }, gg);
       const over = el("text", { dy: "0.32em", class: "race-over", "text-anchor": "end" }, gg);
@@ -117,6 +134,7 @@ export function mountBarRace(root, data, opts = {}) {
       const w = Math.max(1, X(v) - M.l);
       r.setAttribute("y", y + 4); r.setAttribute("width", w.toFixed(1));
       r.classList.toggle("active", hover === e);
+      gg.classList.toggle("dim", Boolean(groupsOn.size && !groupsOn.has(e.group) && hover !== e));
       name.setAttribute("y", y + rowH / 2);
       val.setAttribute("x", (M.l + w + 6).toFixed(1)); val.setAttribute("y", y + rowH / 2); val.textContent = V.fmt(v);
       over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (M.l + w - 4).toFixed(1)); over.setAttribute("y", y + rowH / 2);

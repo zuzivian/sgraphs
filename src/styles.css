@@ -264,12 +264,12 @@ select:disabled, input:disabled { opacity: .55; }
 .bubble-controls .check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--ink-2); font-weight: 600; }
 .bubble-plot { position: relative; outline: none; border-radius: 10px; }
 .bubble-plot:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.bubble-svg .bg-period { fill: var(--ink); opacity: 0.07; font-family: var(--serif); font-weight: 700; font-size: clamp(48px, 9vw, 110px); pointer-events: none; }
+.bubble-svg .bg-period { fill: var(--ink); opacity: 0.045; font-family: var(--serif); font-weight: 700; font-size: clamp(48px, 9vw, 110px); pointer-events: none; }
 .bubble-svg .axis-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
 .bubble-svg .guide { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.6; }
 .bubble-svg .guide-label { fill: var(--ink-3); font-size: 11px; }
-.bubble { fill: color-mix(in srgb, var(--series-1) 60%, transparent); stroke: var(--surface); stroke-width: 1.5; cursor: pointer; transition: opacity .2s; outline: none; }
-.bubble.active { fill: var(--accent); stroke: var(--ink); stroke-width: 2; }
+.bubble { fill: color-mix(in srgb, var(--c, var(--series-1)) 68%, transparent); stroke: var(--surface); stroke-width: 1.5; cursor: pointer; transition: opacity .2s; outline: none; }
+.bubble.active { fill: var(--c, var(--series-1)); stroke: var(--ring, var(--ink)); stroke-width: 2.5; }
 .bubble.dim { opacity: 0.35; }
 .bubble:focus-visible { stroke: var(--focus); stroke-width: 3; }
 .trail { stroke: var(--accent); stroke-width: 1.5; opacity: 0.7; }
@@ -285,7 +285,6 @@ select:disabled, input:disabled { opacity: .55; }
 .chart .bg-period { fill: var(--ink); opacity: 0.07; font-family: var(--serif); font-weight: 700; font-size: clamp(40px, 8vw, 96px); pointer-events: none; }
 .chart .axis-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
 .chart .guide-label { fill: var(--ink-3); font-size: 11px; }
-.race-bar { fill: var(--series-1); }
 .race-bar.active { fill: var(--brand); }
 .race-name { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
 .race-val { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -363,3 +362,22 @@ select:disabled, input:disabled { opacity: .55; }
 .lines-svg .line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .lines-svg .line-label { font-size: 11.5px; fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 .lines-svg .vgrid { stroke: var(--grid); }
+/* Bubble labels, highlight picker, colour legend */
+.bubble-label { font-size: 10.5px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; transition: opacity .2s; }
+.bubble-label.on { fill: var(--ring, var(--ink)); font-weight: 700; font-size: 11.5px; }
+.bubble-label.dim { opacity: 0.35; }
+.bubble-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; font-size: 0.85rem; }
+.hl-pick { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-2); }
+.hl-pick input { width: 11rem; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--surface); }
+.hl-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hl-chip { border: 1px solid var(--line); background: var(--surface); cursor: pointer; font: inherit; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+.hl-dot { width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid var(--hl); box-sizing: border-box; }
+.group-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; flex: 1 1 100%; }
+.legend-title { color: var(--ink-2); font-weight: 600; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 999px; background: none; padding: 2px 8px; font: inherit; color: var(--ink); cursor: pointer; }
+.legend-item:hover { border-color: var(--line); }
+.legend-item[aria-pressed="true"] { border-color: var(--ink); background: var(--surface-2); font-weight: 600; }
+.legend-item:focus-visible { outline: 3px solid var(--focus); }
+.swatch { width: 12px; height: 12px; border-radius: 50%; background: var(--c); display: inline-block; }
+.race-bar { fill: var(--c, var(--series-1)); }
+.race-row.dim { opacity: 0.3; }
