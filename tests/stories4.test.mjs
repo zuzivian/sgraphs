@@ -41,7 +41,7 @@ test("buildIncome: CPF-inclusive section, every year a period (gaps null), 6 dec
   const [inc, g] = s.panels;
   assert.equal(inc.series.length, 6); assert.equal(inc.unit, "S$, nominal"); assert.equal(inc.money, true);
   assert.equal(inc.series[0].values[s.periods.indexOf("2004")], null, "missing year is a gap, not bridged");
-  assert.deepEqual(g.series.map((x) => x.label), ["From work", "After transfers & taxes"]);
+  assert.deepEqual(g.series.map((x) => x.label), ["From work", "After transfers"]);
   assert.equal(g.small, true); assert.equal(g.zero, false); assert.equal(g.digits, 3);
   assert.deepEqual(s.stats.gini.dropped, ["Based On Modified OECD Equivalence Scale"]);
   assert.equal(s.stats.gini.yearsBefore, 2, "Gini years before the income table are dropped and counted");

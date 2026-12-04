@@ -755,10 +755,10 @@ export function buildIncome(income, gini = null) {
   const r101 = (i) => all.get(10)[i] / all.get(1)[i];
   const panels = [{
     id: "income",
-    label: `Average monthly household income${measure.perMember ? " per household member" : ""}${measure.fromWork ? " from work" : ""}, by decile`,
+    label: `Average monthly income${measure.perMember ? " per member" : ""}, by decile`,
     unit: measure.real ? `S$${measure.base ? ` at ${measure.base} prices` : ", real terms"}` : "S$, nominal",
     money: true,
-    series: DRAWN_DECILES.map((d) => ({ id: `d${d}`, label: d === 1 ? "1st (lowest)" : d === 10 ? "10th (highest)" : ORD(d), values: all.get(d) })),
+    series: DRAWN_DECILES.map((d) => ({ id: `d${d}`, label: ORD(d), values: all.get(d) })),
   }];
   const facts = {
     from: periods[fi], to: periods[li], section, measure, missingYears: missingYears(kept), drawn: DRAWN_DECILES,
@@ -775,7 +775,7 @@ export function buildIncome(income, gini = null) {
     const before = pool.find((k) => k !== after && /original|before|from work/i.test(k)) || pool.find((k) => k !== after);
     const chosen = [before, after].filter(Boolean);
     const scale = Math.max(...chosen.flatMap((k) => [...G.series.get(k).values()])) > 1 ? 100 : 1;
-    const series = chosen.map((k) => ({ id: k === after ? "after" : "before", label: k === after ? "After transfers & taxes" : "From work", values: years.map((t) => { const v = G.series.get(k).get(t); return v == null ? null : +(v / scale).toFixed(3); }) }));
+    const series = chosen.map((k) => ({ id: k === after ? "after" : "before", label: k === after ? "After transfers" : "From work", values: years.map((t) => { const v = G.series.get(k).get(t); return v == null ? null : +(v / scale).toFixed(3); }) }));
     const gFacts = series.map((s) => {
       const idx = s.values.map((v, i) => [v, i]).filter(([v]) => v != null);
       if (!idx.length) return null;

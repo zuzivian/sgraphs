@@ -198,13 +198,13 @@ export const STORIES = [
     teaser: "Ten slices of Singapore's working households, from the lowest-earning tenth to the highest, year by year, with inequality on its own scale.",
     entityLabel: "Decile",
     narrative: (f) => f && [
-      `Households are ranked by income and split into ten equal groups (deciles): the 1st is the lowest-earning tenth, the 10th the highest. Each line is one decile's average monthly income${f.measure.perMember ? " per household member" : ""}, ${f.measure.real ? `adjusted for inflation${f.measure.base ? ` (S$ at ${f.measure.base} prices)` : ""}` : "in nominal dollars (not adjusted for inflation)"}. ${f.drawn.length} of the 10 deciles are drawn; the rest lie between them.`,
+      `Households are ranked by income and split into ten equal groups (deciles): the 1st is the lowest-earning tenth, the 10th the highest. Each line is one decile's average monthly household income${f.measure.fromWork ? " from work" : ""}${f.measure.perMember ? " per household member" : ""}, ${f.measure.real ? `adjusted for inflation${f.measure.base ? ` (S$ at ${f.measure.base} prices)` : ""}` : "in nominal dollars (not adjusted for inflation)"}. ${f.drawn.length} of the 10 deciles are drawn; the rest lie between them.`,
       `From ${f.from} to ${f.to}, the 1st decile went from S$${formatNumber(Math.round(f.deciles[0].first))} to S$${formatNumber(Math.round(f.deciles[0].last))} (${pct(f.deciles[0].growthPct)}), the 5th from S$${formatNumber(Math.round(f.deciles[4].first))} to S$${formatNumber(Math.round(f.deciles[4].last))} (${pct(f.deciles[4].growthPct)}), and the 10th from S$${formatNumber(Math.round(f.deciles[9].first))} to S$${formatNumber(Math.round(f.deciles[9].last))} (${pct(f.deciles[9].growthPct)}).`,
     ],
     notice: (f) => f && [
       `The 10th decile's average was ${f.ratio10to1[0].toFixed(1)} times the 1st decile's in ${f.from}, and ${f.ratio10to1[1].toFixed(1)} times in ${f.to}.`,
       `Fastest growth over the whole period: the ${ORDINAL(f.fastest.d)} decile (${pct(f.fastest.growthPct)}); slowest: the ${ORDINAL(f.slowest.d)} (${pct(f.slowest.growthPct)}).`,
-      f.gini ? `The lower panel is the Gini coefficient (0 if every household earned the same, 1 if one household earned everything), on its own axis, which does not start at zero. ${f.gini.series.map((g) => `${g.label}: ${g.first.v.toFixed(3)} in ${g.first.at}, ${g.last.v.toFixed(3)} in ${g.last.at}, highest ${g.peak.v.toFixed(3)} in ${g.peak.at}`).join("; ")}.` : "",
+      f.gini ? `The lower panel is the Gini coefficient (0 if every household earned the same, 1 if one household earned everything), on its own axis, which does not start at zero. ${f.gini.series.map((g) => `${g.id === "after" ? "After government transfers and taxes" : "From work, before transfers and taxes"}: ${g.first.v.toFixed(3)} in ${g.first.at}, ${g.last.v.toFixed(3)} in ${g.last.at}, highest ${g.peak.v.toFixed(3)} in ${g.peak.at}`).join("; ")}.` : "",
       `Incomes and the Gini sit on separate panels and scales; seeing them move together doesn't show what drove either.`,
     ].filter(Boolean),
     caveats: (f) => f && [
@@ -219,7 +219,7 @@ export const STORIES = [
     sources: [],
     spotlight: (f) => {
       const g = f?.gini?.series.find((x) => x.id === "after") || f?.gini?.series[0];
-      if (g) return { at: g.peak.at, hook: `${g.peak.at}: the Gini coefficient (${g.label.toLowerCase()}) peaked at ${g.peak.v.toFixed(3)}; by ${g.last.at} it was ${g.last.v.toFixed(3)}.` };
+      if (g) return { at: g.peak.at, hook: `${g.peak.at}: the Gini coefficient${g.id === "after" ? " (after transfers and taxes)" : ""} peaked at ${g.peak.v.toFixed(3)}; by ${g.last.at} it was ${g.last.v.toFixed(3)}.` };
       return f && { at: f.to, hook: `${f.to}: the highest-earning tenth of households averaged ${f.ratio10to1[1].toFixed(1)} times the lowest tenth's income.` };
     },
   },

@@ -42,7 +42,7 @@ export function mountLines(root, data, opts = {}) {
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;
     const narrow = W < 560;
-    const gap = 18, M = { t: 28, r: narrow ? 96 : 120, b: 30, l: narrow ? 52 : 64 };
+    const gap = 18, M = { t: narrow ? 44 : 28, r: narrow ? 104 : 140, b: 30, l: narrow ? 52 : 64 };
     const heightOf = (pn) => (pn.small ? (narrow ? 150 : 170) : narrow ? 230 : 280);
     const H = data.panels.reduce((a, pn) => a + heightOf(pn) + gap, 0);
     let oy = 0;
@@ -60,7 +60,10 @@ export function mountLines(root, data, opts = {}) {
       const vals = pn.series.flatMap((s) => s.values).filter((v) => v != null);
       const ticks = niceTicks(pn.zero === false ? Math.min(...vals) : Math.min(0, ...vals), Math.max(...vals), pn.small ? 3 : 4), y0 = ticks[0], y1 = ticks.at(-1);
       const Y = (v) => M.t + (1 - (v - y0) / (y1 - y0 || 1)) * (ph - M.t - M.b);
-      el("text", { x: 0, y: 14, class: "axis-label" }, g).textContent = `${pn.label} (${pn.unit})${pn.zero === false && y0 > 0 ? " · axis does not start at 0" : ""}`;
+      // Title, then unit (and a non-zero-baseline note); on narrow screens the unit gets its own line.
+      const t1 = el("text", { x: 0, y: 14, class: "axis-label" }, g), unitText = `(${pn.unit})${pn.zero === false && y0 > 0 ? " · axis does not start at 0" : ""}`;
+      if (narrow) { el("tspan", { x: 0 }, t1).textContent = pn.label; el("tspan", { x: 0, dy: "1.25em" }, t1).textContent = unitText; }
+      else t1.textContent = `${pn.label} ${unitText}`;
       const grid = el("g", { class: "grid" }, g);
       for (const t of ticks) { el("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t) }, grid); el("text", { x: M.l - 6, y: Y(t), dy: "0.32em", "text-anchor": "end", class: "tick" }, grid).textContent = isMoney(pn) ? `S$${formatNumber(t, "compact")}` : pn.digits != null ? String(+t.toFixed(4)) : formatNumber(t, "compact"); }
       yearTicks.forEach(([i, y], n) => { if (n % step === 0) { el("line", { x1: X(i), x2: X(i), y1: M.t, y2: ph - M.b, class: "vgrid" }, grid); el("text", { x: X(i), y: ph - M.b + 16, "text-anchor": "middle", class: "tick" }, grid).textContent = y; } });
@@ -72,11 +75,11 @@ export function mountLines(root, data, opts = {}) {
       });
       return { pn, Y, lines };
     });
-    return { panels, X };
+    return { panels, X, narrow };
   }
   tl.onDraw((f) => {
     if (!W || !parts) parts = build();
-    const { panels, X } = parts;
+    const { panels, X, narrow: narrowNow } = parts;
     const i = Math.round(f);
     for (const { pn, Y, lines } of panels) {
       // Leading points: place labels top to bottom without overlap (12px apart).
@@ -97,7 +100,9 @@ export function mountLines(root, data, opts = {}) {
         const y = Math.max(p.y, prev + 12); prev = y;
         p.L.lab.setAttribute("visibility", "visible"); p.L.lab.setAttribute("x", (p.x + 7).toFixed(1)); p.L.lab.setAttribute("y", y.toFixed(1));
         // Unit is in the panel title; labels carry the value only (S$ kept, it is short).
-        p.L.lab.textContent = `${p.L.s.label} ${fmtShort(p.v, pn)}`;
+        // Narrow screens: a long name drops its value (it is in the readout below) rather than clip.
+        const full = `${p.L.s.label} ${fmtShort(p.v, pn)}`;
+        p.L.lab.textContent = narrowNow && full.length > 15 ? p.L.s.label : full;
       }
     }
     readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ` + data.panels.map((pn) => pn.series.map((s) => `${esc(s.label)} <b>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn))}</b>`).join(" · ")).join(" · ");
