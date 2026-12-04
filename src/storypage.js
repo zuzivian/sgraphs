@@ -2,6 +2,9 @@
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
 import { STORIES, storyBySlug } from "./stories.js";
 import { mountBubble } from "./bubble.js";
+import { mountBarRace } from "./barrace.js";
+import { mountPyramid } from "./pyramid.js";
+import { mountHeatmap } from "./heatmap.js";
 import { citeAPA } from "./research.js";
 import { CONFIG } from "./config.js";
 
@@ -41,19 +44,32 @@ export function renderStoryShelf(root, { signal } = {}) {
   }
 }
 
-/** Tiny static scatter of the last period, for the shelf card. */
+/** Tiny static picture of the story's last period, for the shelf card. */
 function thumb(d) {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 240 90");
-  const last = d.periods.length - 1;
-  const pts = d.entities.map((e) => e.values[last]).filter(Boolean);
-  const all = d.entities.flatMap((e) => e.values.filter(Boolean));
-  const [ax, bx] = [Math.min(...all.map((v) => v[0])), Math.max(...all.map((v) => v[0]))];
-  const [ay, by] = [Math.min(...all.map((v) => v[1])), Math.max(...all.map((v) => v[1]))];
   svg.setAttribute("viewBox", "0 0 240 104");
-  svg.innerHTML = `<text x="4" y="12" class="thumb-label">${esc(d.periods[last])}</text>` +
-    pts.map((v) => `<circle cx="${(8 + ((v[0] - ax) / (bx - ax || 1)) * 224).toFixed(1)}" cy="${(98 - ((v[1] - ay) / (by - ay || 1)) * 74).toFixed(1)}" r="4" class="thumb-dot"/>`).join("");
+  const last = d.periods.length - 1;
+  const label = `<text x="4" y="12" class="thumb-label">${esc(d.periods[last])}</text>`;
+  const f1 = (v) => v.toFixed(1);
+  if (d.kind === "barrace") {
+    const rows = d.entities.map((e) => [e, e.values[last]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const max = rows[0]?.[1] || 1;
+    svg.innerHTML = label + rows.map(([, v], i) => `<rect x="8" y="${20 + i * 13}" width="${f1((v / max) * 224)}" height="9" rx="2" class="thumb-dot"/>`).join("");
+  } else if (d.kind === "pyramid") {
+    const r = d.values[last], B = d.bands.length, max = Math.max(...r.M, ...r.F), h = 84 / B;
+    svg.innerHTML = label + r.M.map((m, k) => { const y = 100 - (k + 1) * h; return `<rect x="${f1(120 - (m / max) * 100)}" y="${f1(y)}" width="${f1((m / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot"/><rect x="120" y="${f1(y)}" width="${f1((r.F[k] / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot alt"/>`; }).join("");
+  } else if (d.kind === "heatmap") {
+    const p = d.panels[0], n = p.values.length, w = 224 / 12, h = Math.min(4, 84 / n);
+    const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
+    svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
+  } else {
+    const pts = d.entities.map((e) => e.values[last]).filter(Boolean);
+    const all = d.entities.flatMap((e) => e.values.filter(Boolean));
+    const [ax, bx] = [Math.min(...all.map((v) => v[0])), Math.max(...all.map((v) => v[0]))];
+    const [ay, by] = [Math.min(...all.map((v) => v[1])), Math.max(...all.map((v) => v[1]))];
+    svg.innerHTML = label + pts.map((v) => `<circle cx="${f1(8 + ((v[0] - ax) / (bx - ax || 1)) * 224)}" cy="${f1(98 - ((v[1] - ay) / (by - ay || 1)) * 74)}" r="4" class="thumb-dot"/>`).join("");
+  }
   return svg;
 }
 
@@ -70,7 +86,7 @@ export async function renderStory(view, slug, { signal } = {}) {
       <section class="panel"><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
         <p class="note" id="story-size"></p></section>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
-        <h2 class="section-h">Caveats</h2><ul>${s.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></section>
+        <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
       <section class="research" aria-labelledby="src-h"><h2 id="src-h" class="section-h">Sources</h2><ol class="sources" id="story-sources"></ol></section>
     </article>`;
   $("#story-title").focus({ preventScroll: true });
@@ -80,16 +96,22 @@ export async function renderStory(view, slug, { signal } = {}) {
     $("#story-chart").innerHTML = `<div class="chart-state cant"><div><strong>This story's data isn't in this build yet.</strong><br>It is computed when the site is built from data.gov.sg.</div></div>`;
     return () => {};
   }
-  $("#story-narrative").innerHTML = (s.narrative(d.facts) || []).map((p) => `<p>${esc(p)}</p>`).join("");
-  $("#story-notice").innerHTML = (s.notice(d.facts) || []).map((p) => `<li>${esc(p)}</li>`).join("");
+  $("#story-narrative").innerHTML = (s.narrative(d.facts, d) || []).map((p) => `<p>${esc(p)}</p>`).join("");
+  $("#story-notice").innerHTML = (s.notice(d.facts, d) || []).map((p) => `<li>${esc(p)}</li>`).join("");
+  $("#story-caveats").innerHTML = (typeof s.caveats === "function" ? s.caveats(d.facts, d) : s.caveats).map((c) => `<li>${esc(c)}</li>`).join("");
   if (d.size?.note) $("#story-size").textContent = d.size.note;
+  if (d.footnotes?.length) $("#story-size").insertAdjacentHTML("afterend", `<ul class="story-footnotes">${d.footnotes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
+  const sources = [...s.sources, ...(d.sources || [])].filter((x, i, a) => x?.id && a.findIndex((y) => y.id === x.id) === i);
   const accessed = new Date();
-  $("#story-sources").innerHTML = s.sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a> · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
+  $("#story-sources").innerHTML = sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a>${src.role ? ` <span class="src-role">(${esc(src.role)})</span>` : ""} · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
     <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
-  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.stats.entities} ${esc((s.entityLabel || "item").toLowerCase())}s, ${d.stats.periods} periods.</p>`);
+  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" ? "years" : d.kind === "barrace" ? "months" : "quarters"}.</p>`);
   const chartRoot = $("#story-chart");
   chartRoot.innerHTML = "";
-  const chart = mountBubble(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe: `${s.title}: ${d.x.label} against ${d.y.label}, ${d.periods[0]} to ${d.periods.at(-1)}` });
+  const span = `${d.periods[0]} to ${d.periods.at(-1)}`;
+  const mount = { bubble: mountBubble, barrace: mountBarRace, pyramid: mountPyramid, heatmap: mountHeatmap }[d.kind] || mountBubble;
+  const describe = d.kind === "bubble" || !d.kind ? `${s.title}: ${d.x.label} against ${d.y.label}, ${span}` : `${s.title}, ${span}`;
+  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe });
   return () => chart.destroy();
 }
 const $ = (s) => document.querySelector(s);

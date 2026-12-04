@@ -1,0 +1,76 @@
+// SYNTHETIC tables shaped like data.gov.sg's SingStat / MSS tables, for tests and screenshots
+// only. Every value is invented; shapes (wide DataSeries rows, month columns, "na") are real.
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+/** Visitor arrivals by place of residence, monthly, wide: DataSeries | 2026Jun | ... | 2008Jan */
+export function visitorTable({ from = 2008, to = 2026, toMonth = 5 } = {}) {
+  const markets = [
+    ["Southeast Asia", null], ["Indonesia", 250000, "Southeast Asia", 0.5], ["Malaysia", 100000, "Southeast Asia", 0.45], ["Philippines", 60000, "Southeast Asia", 0.6], ["Thailand", 45000, "Southeast Asia", 0.55], ["Vietnam", 40000, "Southeast Asia", 0.65], ["Other Markets In Southeast Asia", 20000, "Southeast Asia", 0.6],
+    ["Greater China", null], ["China", 300000, "Greater China", 1.4], ["Hong Kong SAR", 40000, "Greater China", 0.9], ["Taiwan", 35000, "Greater China", 1.0],
+    ["North Asia", null], ["Japan", 75000, "North Asia", 1.0], ["South Korea", 55000, "North Asia", 0.8],
+    ["South Asia", null], ["India", 120000, "South Asia", 0.5],
+    ["Americas", null], ["USA", 50000, "Americas", 0.6],
+    ["Europe", null], ["United Kingdom", 50000, "Europe", 0.55], ["Germany", 30000, "Europe", 0.7],
+    ["Oceania", null], ["Australia", 90000, "Oceania", 0.3],
+  ];
+  const cols = [];
+  for (let y = to; y >= from; y--) for (let m = 11; m >= 0; m--) { if (y === to && m > toMonth) continue; cols.push([y, m]); }
+  const val = (base, rec, y, m) => {
+    const season = 1 + 0.15 * Math.sin((m / 12) * 2 * Math.PI);
+    const growth = 0.6 + Math.min(1, (y - 2008) / 11) * 0.4;
+    const idx = (y - 2020) * 12 + m; // months since Jan 2020
+    let k = 1;
+    if (idx >= 2 && idx < 24) k = idx === 2 ? 0.4 : 0.01 + Math.max(0, idx - 18) * 0.02;
+    else if (idx >= 24) k = Math.min(1.02, 0.15 + (idx - 24) * 0.06 / rec);
+    return Math.round(base * season * growth * k * (0.97 + rnd() * 0.06));
+  };
+  const rows = new Map();
+  for (const [name, base, , rec] of markets) if (base) rows.set(name, cols.map(([y, m]) => val(base, rec, y, m)));
+  for (const [name, base] of markets) if (!base) rows.set(name, cols.map((_, i) => markets.filter((x) => x[2] === name).reduce((a, x) => a + rows.get(x[0])[i], 0)));
+  const regionNames = markets.filter((x) => !x[1]).map((x) => x[0]);
+  rows.set("Total International Visitor Arrivals By Inbound Tourism Markets", cols.map((_, i) => regionNames.reduce((a, r) => a + rows.get(r)[i], 0)));
+  const fields = ["DataSeries", ...cols.map(([y, m]) => `${y}${MON[m]}`)];
+  const order = ["Total International Visitor Arrivals By Inbound Tourism Markets", ...markets.map((x) => x[0])];
+  const records = order.map((name, i) => ({ _id: i + 1, DataSeries: name, ...Object.fromEntries(cols.map(([y, m], k) => [`${y}${MON[m]}`, String(rows.get(name)[k])])) }));
+  records.find((r) => r.DataSeries === "Vietnam")["2008Jan"] = "na";
+  return { records, fields: ["_id", ...fields] };
+}
+
+/** Residents by age group and sex, annual, wide: DataSeries | 2025 | ... | 1990 */
+export function residentTable({ from = 1990, to = 2025, topCodeBefore = 2000 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) years.push(y);
+  const bands = Array.from({ length: 18 }, (_, i) => [i * 5, i * 5 + 4]);
+  const size = (lo, y, sex) => {
+    const age = lo + 2.5, shift = (y - 1990) * 0.9; // the bulge moves up the pyramid as years pass
+    const bulge = Math.exp(-(((age - 25 - shift) / 14) ** 2));
+    const base = Math.max(0.02, 1 - age / 95);
+    return Math.round((60000 * base + 90000 * bulge) * (sex === "F" ? (age > 60 ? 1.15 : 0.98) : 1));
+  };
+  const records = [];
+  let id = 1;
+  const row = (label, f) => records.push({ _id: id++, DataSeries: label, ...Object.fromEntries(years.map((y) => [String(y), f(y)])) });
+  row("Total Residents", (y) => "na");
+  for (const [sx, word] of [["M", "Male"], ["F", "Female"]]) {
+    row(`Total ${word} Residents`, () => "na");
+    for (const [lo, hi] of bands.slice(0, 17)) row(`Total ${word} Residents ${lo} - ${hi} Years`, (y) => String(size(lo, y, sx)));
+    // "85 & over" only from topCodeBefore; finer 85-89 / 90 & over afterwards (like real tables).
+    row(`Total ${word} Residents 85 Years & Over`, (y) => (y < topCodeBefore ? String(size(85, y, sx) + size(90, y, sx)) : "na"));
+    row(`Total ${word} Residents 85 - 89 Years`, (y) => (y >= topCodeBefore ? String(size(85, y, sx)) : "na"));
+    row(`Total ${word} Residents 90 Years & Over`, (y) => (y >= topCodeBefore ? String(size(90, y, sx)) : "na"));
+    row(`Total Chinese ${word} Residents 0 - 4 Years`, (y) => String(size(0, y, sx) * 0.7));
+  }
+  return { records, fields: ["_id", "DataSeries", ...years.map(String)] };
+}
+
+/** MSS-style monthly tables: month | mean_temp, month | total_rainfall */
+export function climateTables({ from = 1982, to = 2026, toMonth = 9 } = {}) {
+  const temp = [], rain = [];
+  for (let y = from; y <= to; y++) for (let m = 0; m < 12; m++) {
+    if (y === to && m > toMonth) break;
+    const month = `${y}-${String(m + 1).padStart(2, "0")}`;
+    temp.push({ _id: temp.length + 1, month, mean_temp: (26.6 + 0.9 * Math.sin(((m - 2) / 12) * 2 * Math.PI) + (y - 1982) * 0.025 + (rnd() - 0.5) * 0.6).toFixed(1) });
+    rain.push({ _id: rain.length + 1, month, total_rainfall: (Math.max(5, 160 + 110 * Math.cos(((m - 11) / 12) * 2 * Math.PI) + (rnd() - 0.5) * 180)).toFixed(1) });
+  }
+  return { temp: { records: temp, fields: ["_id", "month", "mean_temp"] }, rain: { records: rain, fields: ["_id", "month", "total_rainfall"] } };
+}

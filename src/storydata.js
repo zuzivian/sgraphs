@@ -1,10 +1,21 @@
 // Pure data shaping for stories. Runs at build time (scripts/build.mjs) on live data and in
 // tests on fixtures; the browser only reads the resulting dist/stories/<slug>.json.
 // Rule: everything a story says is computed here from the numbers it draws.
-import { parsePeriod, formatPeriod, toNumber } from "./parse.js";
+import { parsePeriod, formatPeriod, toNumber, detectWide } from "./parse.js";
 
 const norm = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 const pretty = (v) => norm(v).toLowerCase().replace(/(^|[\s/-])\w/g, (c) => c.toUpperCase());
+/**
+ * Join key for HDB town names across tables and eras: letters and digits only, upper case, with
+ * HDB's two names for the city centre treated as one ("CENTRAL AREA" = "CENTRAL").
+ * "KALLANG/WHAMPOA", "Kallang / Whampoa" and "KALLANG WHAMPOA" all give "KALLANGWHAMPOA".
+ */
+export const townKey = (v) => {
+  const k = norm(v).replace(/[^A-Z0-9]/g, "");
+  return k === "CENTRALAREA" ? "CENTRAL" : k;
+};
+/** Display label for a town key: the tidiest spelling seen, with "/" spaced consistently. */
+const townLabel = (spellings) => pretty([...spellings].sort((a, b) => b.length - a.length)[0].replace(/\s*\/\s*/g, "/"));
 const median = (a) => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
 
 /** Find the column whose name matches `re` (first match), else null. */
@@ -19,43 +30,81 @@ export function indexTownQuarter({ records, fields }, { flat = /\b4.?(room|rm)\b
   const v = value ? col(fields, value) : fields.find((f) => ![q, town, ft].includes(f) && records.some((r) => toNumber(r[f]) != null));
   if (!q || !town || !v) throw new Error(`unexpected columns: ${fields.join(",")}`);
   const out = new Map();
+  const spellings = new Map(); // townKey -> Set(raw spellings), for every town in the table
+  const withValue = new Set(); // townKeys with at least one figure for this flat type
   let used = 0;
   for (const r of records) {
+    const k = townKey(r[town]);
+    if (!k) continue;
+    if (!spellings.has(k)) spellings.set(k, new Set());
+    spellings.get(k).add(norm(r[town]));
     if (ft && !flat.test(String(r[ft] ?? ""))) continue;
     const p = parsePeriod(r[q]); const n = toNumber(r[v]);
     if (!p || n == null) continue;
     if (!out.has(p.t)) out.set(p.t, new Map());
-    out.get(p.t).set(norm(r[town]), n);
+    out.get(p.t).set(k, n);
+    withValue.add(k);
     used++;
   }
-  return { index: out, used, valueField: v };
+  return { index: out, used, valueField: v, spellings, withValue };
 }
 
 /**
  * Story 1, "HDB towns": one bubble per town per quarter.
- * x = median 4-room resale price (S$), y = median 4-room monthly rent (S$), size constant.
- * Only (town, quarter) pairs with BOTH values are drawn; nothing is interpolated.
+ * x = median 4-room resale price (S$), y = median 4-room monthly rent (S$).
+ * Size = 4-room resale transactions in the quarter when `counts` covers every quarter drawn,
+ * otherwise constant (never a mix of the two).
+ * Only (town, quarter) pairs with BOTH values are drawn; nothing is interpolated. Towns with
+ * figures in fewer than `minCoverage` of the quarters are left out (and named in a footnote) so
+ * they don't blink in and out of the animation.
  */
-export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8 } = {}) {
+export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8, minCoverage = 0.5, counts = null } = {}) {
   const R = indexTownQuarter(resale, { value: /price/i });
   const L = indexTownQuarter(rent, { value: /rent/i });
   const fromT = Date.UTC(from, 0, 1);
   const quarters = [...R.index.keys()].filter((t) => t >= fromT && L.index.has(t)).sort((a, b) => a - b);
-  const towns = new Set();
-  for (const t of quarters) for (const k of R.index.get(t).keys()) if (L.index.get(t).has(k)) towns.add(k);
-  const entities = [];
+  const allKeys = new Set([...R.spellings.keys(), ...L.spellings.keys()]);
+  const label = (k) => townLabel(new Set([...(R.spellings.get(k) || []), ...(L.spellings.get(k) || [])]));
+  // Every town in either table is either drawn or listed here with the reason.
   const dropped = [];
-  for (const k of [...towns].sort()) {
+  const merged = [];
+  const out = new Set();
+  for (const k of [...allKeys].sort()) {
+    const sp = new Set([...(R.spellings.get(k) || []), ...(L.spellings.get(k) || [])]);
+    if (sp.size > 1) merged.push({ town: label(k), spellings: [...sp].sort() });
+    const reason = !R.spellings.has(k) ? "not in the resale-price table"
+      : !L.spellings.has(k) ? "not in the rent table"
+      : !R.withValue.has(k) ? "no 4-room resale price in any quarter"
+      : !L.withValue.has(k) ? "no 4-room rent in any quarter" : "";
+    if (reason) { dropped.push({ town: label(k), reason }); out.add(k); }
+  }
+  const candidates = [...allKeys].filter((k) => !out.has(k)).sort();
+  const sizeOk = Boolean(counts) && quarters.every((t) => counts.has(t));
+  const entities = [];
+  const footnotes = [];
+  for (const k of candidates) {
     const values = quarters.map((t) => {
       const x = R.index.get(t).get(k), y = L.index.get(t).get(k);
-      return x != null && y != null ? [x, y] : null;
+      if (x == null || y == null) return null;
+      if (!sizeOk) return [x, y];
+      const n = counts.get(t)?.get(k);
+      return [x, y, n == null ? null : n];
     });
     const n = values.filter(Boolean).length;
-    if (n < minQuarters) { dropped.push({ town: pretty(k), reason: `only ${n} quarters with both values` }); continue; }
+    if (n < minQuarters) { dropped.push({ town: label(k), reason: `only ${n} quarters with both values` }); continue; }
+    if (n < quarters.length * minCoverage) {
+      dropped.push({ town: label(k), reason: `both figures in only ${n} of ${quarters.length} quarters (under ${Math.round(minCoverage * 100)}%)` });
+      footnotes.push(`${label(k)} is left out: HDB publishes both a 4-room price and a 4-room rent for it in only ${n} of ${quarters.length} quarters.`);
+      continue;
+    }
     const gaps = values.length - n;
-    entities.push({ id: k, label: pretty(k), values, ...(gaps ? { gaps } : {}) });
+    entities.push({ id: k, label: label(k), values, ...(gaps ? { gaps } : {}) });
   }
+  dropped.sort((a, b) => a.town.localeCompare(b.town));
   const periods = quarters.map((t) => formatPeriod(t, "quarter"));
+  const size = sizeOk
+    ? { constant: false, label: "4-room resale transactions in the quarter", unit: "flats", max: Math.max(1, ...entities.flatMap((e) => e.values.filter((v) => v && v[2] != null).map((v) => v[2]))), note: "Bubble area shows how many 4-room flats in the town were resold that quarter." }
+    : { constant: true, note: "Every bubble is the same size: transaction counts for every quarter weren't available to this build." };
   return {
     slug: "hdb-towns",
     kind: "bubble",
@@ -63,10 +112,11 @@ export function buildHdbTowns(resale, rent, { from = 2008, minQuarters = 8 } = {
     entities,
     x: { label: "Median 4-room resale price", unit: "S$", scale: "linear" },
     y: { label: "Median 4-room rent per month", unit: "S$", scale: "linear" },
-    size: { constant: true, note: "Every bubble is the same size: transaction counts per town are not in these tables." },
+    size,
     guides: [0.03, 0.04, 0.05].map((g) => ({ kind: "yield", value: g, label: `${Math.round(g * 100)}% gross yield` })),
+    footnotes,
     facts: hdbFacts(periods, entities),
-    stats: { periods: periods.length, entities: entities.length, rowsUsed: { resale: R.used, rent: L.used }, dropped },
+    stats: { periods: periods.length, entities: entities.length, townsSeen: allKeys.size, rowsUsed: { resale: R.used, rent: L.used }, dropped, merged, sized: sizeOk },
   };
 }
 
@@ -79,16 +129,318 @@ export function hdbFacts(periods, entities) {
   const at = (i) => entities.map((e) => e.values[i]).filter(Boolean);
   const first = 0, last = periods.length - 1;
   const p0 = at(first), p1 = at(last);
-  const mx0 = median(p0.map((v) => v[0])), mx1 = median(p1.map((v) => v[0]));
-  const my0 = median(p0.map((v) => v[1])), my1 = median(p1.map((v) => v[1]));
+  // Price/rent change across the SAME towns (those drawn in both the first and last quarter).
+  const both = entities.filter((e) => e.values[first] && e.values[last]);
+  const b0 = both.map((e) => e.values[first]), b1 = both.map((e) => e.values[last]);
+  const mx0 = median(b0.map((v) => v[0])), mx1 = median(b1.map((v) => v[0]));
+  const my0 = median(b0.map((v) => v[1])), my1 = median(b1.map((v) => v[1]));
   const yields = entities.map((e) => ({ label: e.label, v: e.values[last] })).filter((e) => e.v).map((e) => ({ label: e.label, y: grossYield(e.v[0], e.v[1]) }));
   yields.sort((a, b) => a.y - b.y);
   return {
     from: periods[first], to: periods[last],
-    townsFrom: p0.length, townsTo: p1.length,
+    townsFrom: p0.length, townsTo: p1.length, townsBoth: both.length,
     medianPrice: [mx0, mx1], medianRent: [my0, my1],
     priceChangePct: mx0 ? ((mx1 - mx0) / mx0) * 100 : null,
     rentChangePct: my0 ? ((my1 - my0) / my0) * 100 : null,
     yieldRange: yields.length ? { low: yields[0], high: yields[yields.length - 1] } : null,
   };
+}
+
+// ---------- shared: any SingStat-style table -> labelled time series ----------
+
+/**
+ * Read a table into { series: Map(label -> Map(t -> value)), grain }. Handles both shapes
+ * data.gov.sg serves: wide (DataSeries | 2026Mar | 2026Feb ...) and long (month | level_1 | value).
+ * Blank / "na" cells are skipped, never zero.
+ */
+export function seriesTable({ records, fields }) {
+  const series = new Map();
+  let grain = null;
+  const put = (label, pv, raw) => {
+    const p = parsePeriod(pv), n = toNumber(raw);
+    if (!p || n == null || label === "") return;
+    grain ??= p.grain;
+    if (!series.has(label)) series.set(label, new Map());
+    series.get(label).set(p.t, n);
+  };
+  const wide = detectWide(fields.filter((f) => f !== "_id"));
+  if (wide) {
+    for (const r of records) for (const pf of wide.periodFields) put(String(r[wide.labelField] ?? "").trim().replace(/\s+/g, " "), pf, r[pf]);
+    return { series, grain, shape: "wide", labelField: wide.labelField };
+  }
+  const cols = fields.filter((f) => f !== "_id");
+  const sample = records.slice(0, 500);
+  const share = (f, test) => sample.filter((r) => test(r[f])).length / (sample.length || 1);
+  const period = cols.find((f) => share(f, (v) => parsePeriod(v)) > 0.9);
+  const numeric = cols.filter((f) => f !== period && share(f, (v) => toNumber(v) != null) > 0.6);
+  const value = numeric.find((f) => /value|^v$/i.test(f)) || numeric.at(-1);
+  const labels = cols.filter((f) => f !== period && f !== value && !numeric.includes(f));
+  if (!period || !value) throw new Error(`no period/value columns in: ${fields.join(",")}`);
+  for (const r of records) put(labels.map((f) => String(r[f] ?? "").trim().replace(/\s+/g, " ")).filter(Boolean).join(" · ") || value, r[period], r[value]);
+  return { series, grain, shape: "long", labelFields: labels, valueField: value };
+}
+
+// ---------- story 2: visitor arrivals by country of residence ----------
+const REGIONS = new Set(["asia", "southeast asia", "south east asia", "greater china", "north asia", "south asia", "west asia", "middle east",
+  "americas", "north america", "latin america", "europe", "western europe", "eastern europe", "northern europe", "southern europe", "scandinavia",
+  "oceania", "africa", "asean"]);
+/**
+ * Classify a visitor-arrivals series label. Regions and totals are subtotals of the country rows,
+ * so only "country" rows are ever ranked against each other (no double counting).
+ */
+export function classifyMarket(label) {
+  const l = String(label).toLowerCase().replace(/\s*\(.*?\)\s*/g, " ").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/\btotal\b/.test(l) || /^(all|international visitor arrivals?)$/.test(l)) return "total";
+  if (REGIONS.has(l) || REGIONS.has(l.replace(/^total /, ""))) return "region";
+  if (/^others?\b|\bother markets?\b|\bnot stated\b|\bunknown\b|\bothers$/.test(l)) return "remainder";
+  return "country";
+}
+const ym = (t) => { const d = new Date(t); return [d.getUTCFullYear(), d.getUTCMonth()]; };
+/**
+ * "Who came back first": monthly arrivals per country of residence, 2008 onwards.
+ * Each entity carries its 12 same-month 2019 values (`base2019`) so the chart can show recovery as
+ * % of the same month in 2019 (which removes seasonality) without a second copy of the data.
+ */
+export function buildVisitors(rows, { from = 2008, minBase = 100000, threshold = 0.5 } = {}) {
+  const { series, grain } = seriesTable(rows);
+  if (grain !== "month") throw new Error(`expected monthly series, got ${grain}`);
+  const classes = [...series.keys()].map((label) => ({ label, kind: classifyMarket(label) }));
+  const totals = classes.filter((c) => c.kind === "total");
+  const total = totals.sort((a, b) => a.label.length - b.label.length)[0];
+  if (!total) throw new Error(`no total row among: ${[...series.keys()].join(" | ")}`);
+  const countries = classes.filter((c) => c.kind === "country");
+  const fromT = Date.UTC(from, 0, 1);
+  const months = [...series.get(total.label).keys()].filter((t) => t >= fromT).sort((a, b) => a - b);
+  const periods = months.map((t) => formatPeriod(t, "month"));
+  const base = (s) => Array.from({ length: 12 }, (_, m) => s.get(Date.UTC(2019, m, 1)) ?? null);
+  const entities = countries.map(({ label }) => {
+    const s = series.get(label);
+    return { id: label, label, values: months.map((t) => s.get(t) ?? null), base2019: base(s) };
+  }).filter((e) => e.values.some((v) => v != null));
+  const totalValues = months.map((t) => series.get(total.label).get(t) ?? null);
+  // Sanity: regions should add up to the total; countries can't exceed it.
+  const regions = classes.filter((c) => c.kind === "region");
+  let regionGap = null;
+  if (regions.length) {
+    const t2019 = months.filter((t) => ym(t)[0] === 2019);
+    const gaps = t2019.map((t) => { const tot = series.get(total.label).get(t); const sum = regions.reduce((a, r) => a + (series.get(r.label).get(t) || 0), 0); return tot ? Math.abs(sum - tot) / tot : 0; });
+    regionGap = gaps.length ? Math.max(...gaps) : null;
+  }
+  const facts = visitorFacts(months, totalValues, entities, { minBase, threshold, base2019Total: base(series.get(total.label)) });
+  return {
+    slug: "visitors-recovery", kind: "barrace", periods, entities,
+    total: { label: total.label, values: totalValues, base2019: base(series.get(total.label)) },
+    value: { label: "Visitor arrivals in the month", unit: "visitors" },
+    recovery: { label: "Arrivals as % of the same month in 2019", unit: "%", threshold },
+    facts,
+    stats: { periods: periods.length, entities: entities.length, classes, regionGap },
+  };
+}
+const monthIndexOf = (months, y, m) => months.findIndex((t) => { const [a, b] = ym(t); return a === y && b === m; });
+export function visitorFacts(months, totalValues, entities, { minBase = 100000, threshold = 0.5, base2019Total }) {
+  const pct = (a, b) => (a != null && b ? (a / b) * 100 : null);
+  const iApr20 = monthIndexOf(months, 2020, 3), iApr19 = monthIndexOf(months, 2019, 3);
+  const last = months.length - 1;
+  const [ly, lm] = ym(months[last]);
+  const annual2019 = (e) => e.base2019.reduce((a, v) => a + (v || 0), 0);
+  const big = entities.filter((e) => annual2019(e) >= minBase && e.base2019.every((v) => v != null));
+  const start = monthIndexOf(months, 2020, 3);
+  const order = big.map((e) => {
+    let hit = null;
+    if (start >= 0) for (let i = start; i <= last; i++) {
+      const v = e.values[i], b = e.base2019[ym(months[i])[1]];
+      if (v != null && b && v / b >= threshold) { hit = i; break; }
+    }
+    return { label: e.label, at: hit == null ? null : formatPeriod(months[hit], "month"), i: hit, annual2019: annual2019(e) };
+  });
+  const back = order.filter((o) => o.i != null).sort((a, b) => a.i - b.i || b.annual2019 - a.annual2019);
+  const notYet = order.filter((o) => o.i == null).sort((a, b) => b.annual2019 - a.annual2019).map((o) => o.label);
+  const top2019 = big.slice().sort((a, b) => annual2019(b) - annual2019(a)).slice(0, 5).map((e) => ({ label: e.label, arrivals: annual2019(e) }));
+  return {
+    from: formatPeriod(months[0], "month"), to: formatPeriod(months[last], "month"),
+    apr2020: iApr20 >= 0 ? { arrivals: totalValues[iApr20], apr2019: iApr19 >= 0 ? totalValues[iApr19] : null, pct: iApr19 >= 0 ? pct(totalValues[iApr20], totalValues[iApr19]) : null } : null,
+    latest: { month: formatPeriod(months[last], "month"), arrivals: totalValues[last], pctOf2019: pct(totalValues[last], base2019Total?.[lm]), year: ly },
+    threshold, minBase, countriesTracked: big.length,
+    firstBack: back.slice(0, 5).map(({ label, at }) => ({ label, at })),
+    lastBack: back.slice(-3).map(({ label, at }) => ({ label, at })),
+    notYet: notYet.slice(0, 6),
+    top2019,
+  };
+}
+/** Recovery value for one entity at period i: % of the same calendar month in 2019 (null if unknown). */
+export function recoveryAt(entity, i, periodMonth) {
+  const v = entity.values[i], b = entity.base2019?.[periodMonth];
+  return v == null || !b ? null : (v / b) * 100;
+}
+
+// ---------- story 3: resident population pyramid ----------
+const ETHNIC = /\b(chinese|malays?|indians?|other ethnic|others)\b/;
+/** Parse a population series label -> { sex: "M"|"F", lo, hi } or null (totals, ethnic rows, etc.). */
+export function parseAgeSex(label) {
+  const l = String(label).toLowerCase();
+  if (ETHNIC.test(l) || !/resident/.test(l)) return null;
+  const sex = /\bfemales?\b/.test(l) ? "F" : /\bmales?\b/.test(l) ? "M" : null;
+  if (!sex) return null;
+  let m;
+  if ((m = l.match(/(\d+)\s*(?:-|to)\s*(\d+)\s*years?/))) return { sex, lo: +m[1], hi: +m[2] };
+  if ((m = l.match(/(\d+)\s*years?\s*(?:&|and)\s*(?:over|above)/)) || (m = l.match(/(\d+)\s*\+/))) return { sex, lo: +m[1], hi: Infinity };
+  return null;
+}
+export const PYRAMID_BANDS = [...Array.from({ length: 17 }, (_, i) => [i * 5, i * 5 + 4]), [85, Infinity]];
+export const bandLabel = ([lo, hi]) => (hi === Infinity ? `${lo}+` : `${lo}–${hi}`);
+/**
+ * "Singapore is getting older": residents by 5-year age band and sex, per year. The top band is
+ * 85+ (from an "85 & over" row, or by adding the finer bands above 85 when a year has them).
+ * Only years where every band exists for both sexes are drawn.
+ */
+export function buildPyramid(rows) {
+  const { series, grain } = seriesTable(rows);
+  if (grain !== "year") throw new Error(`expected annual series, got ${grain}`);
+  const parsed = new Map(); // "M|lo|hi" -> Map(t -> v)
+  const used = [], dupes = [];
+  for (const [label, s] of series) {
+    const p = parseAgeSex(label);
+    if (!p) continue;
+    const k = `${p.sex}|${p.lo}|${p.hi}`;
+    if (parsed.has(k)) { dupes.push(label); continue; }
+    parsed.set(k, s); used.push(label);
+  }
+  if (!parsed.size) throw new Error(`no "<sex> residents <age> years" rows among ${series.size} series (e.g. ${[...series.keys()].slice(0, 4).join(" | ")})`);
+  const years = [...new Set([...parsed.values()].flatMap((s) => [...s.keys()]))].sort((a, b) => a - b);
+  const get = (sex, lo, hi, t) => parsed.get(`${sex}|${lo}|${hi}`)?.get(t);
+  const top = (sex, t) => {
+    const open = get(sex, 85, Infinity, t);
+    if (open != null) return open;
+    // add finer bands from 85 upwards until an open band closes the range
+    let sum = 0, lo = 85;
+    while (lo < 130) {
+      const o = get(sex, lo, Infinity, t);
+      if (o != null) return sum + o;
+      const b = get(sex, lo, lo + 4, t);
+      if (b == null) return null;
+      sum += b; lo += 5;
+    }
+    return null;
+  };
+  const kept = [], skipped = [];
+  const data = [];
+  for (const t of years) {
+    const row = { M: [], F: [] };
+    let ok = true;
+    for (const sex of ["M", "F"]) for (const [lo, hi] of PYRAMID_BANDS) {
+      const v = hi === Infinity ? top(sex, t) : get(sex, lo, hi, t);
+      if (v == null) { ok = false; break; }
+      row[sex].push(v);
+    }
+    if (ok) { kept.push(t); data.push(row); } else skipped.push(new Date(t).getUTCFullYear());
+  }
+  if (!kept.length) throw new Error(`no year has every band 0–4 … 85+ for both sexes`);
+  const periods = kept.map((t) => formatPeriod(t, "year"));
+  return {
+    slug: "ageing", kind: "pyramid", periods,
+    bands: PYRAMID_BANDS.map(bandLabel),
+    values: data, // [year] -> { M: [band counts], F: [...] }
+    value: { label: "Residents", unit: "people" },
+    facts: pyramidFacts(periods, data),
+    stats: { periods: periods.length, entities: PYRAMID_BANDS.length, seriesUsed: used.length, duplicates: dupes, skippedYears: skipped },
+  };
+}
+/** Median age estimated from 5-year bands (linear within the band holding the middle person). */
+export function medianAge(counts) {
+  const n = counts.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const [lo, hi] = PYRAMID_BANDS[i];
+    if (acc + counts[i] >= n / 2) return hi === Infinity ? null : lo + ((n / 2 - acc) / counts[i]) * 5;
+    acc += counts[i];
+  }
+  return null;
+}
+export function pyramidFacts(periods, data) {
+  const at = (i) => {
+    const both = data[i].M.map((m, k) => m + data[i].F[k]);
+    const total = both.reduce((a, b) => a + b, 0);
+    const share = (from, to) => (both.slice(from, to).reduce((a, b) => a + b, 0) / total) * 100;
+    return { year: periods[i], total, under15: share(0, 3), over65: share(13, 18), median: medianAge(both) };
+  };
+  const first = at(0), last = at(periods.length - 1);
+  // First year in which residents aged 65+ outnumbered those under 15, if it happened.
+  let crossover = null;
+  for (let i = 0; i < periods.length; i++) { const a = at(i); if (a.over65 > a.under15) { crossover = periods[i]; break; } }
+  const widest = (i) => { const both = data[i].M.map((m, k) => m + data[i].F[k]); return bandLabel(PYRAMID_BANDS[both.indexOf(Math.max(...both))]); };
+  return { first: { ...first, widest: widest(0) }, last: { ...last, widest: widest(periods.length - 1) }, crossover };
+}
+
+// ---------- story 4: climate, month by month ----------
+/** Pick the single numeric series of a monthly climate table (e.g. month | mean_temp). */
+function monthlySeries(rows, prefer) {
+  const { series, grain } = seriesTable(rows);
+  if (grain !== "month") throw new Error(`expected monthly data, got ${grain}`);
+  const keys = [...series.keys()];
+  const k = keys.find((x) => prefer.test(x)) || keys[0];
+  return { s: series.get(k), label: k };
+}
+/**
+ * Calendar heatmaps (rows = years, columns = months) of monthly mean air temperature, shown as the
+ * difference from that calendar month's 1991–2020 average, and monthly total rainfall.
+ */
+export function buildClimate(tempRows, rainRows, { baseline = [1991, 2020] } = {}) {
+  const T = monthlySeries(tempRows, /mean|temp/i), R = monthlySeries(rainRows, /total|rain/i);
+  const yearsOf = (s) => [...s.keys()].map((t) => new Date(t).getUTCFullYear());
+  const y0 = Math.max(Math.min(...yearsOf(T.s)), Math.min(...yearsOf(R.s)));
+  const y1 = Math.max(Math.max(...yearsOf(T.s)), Math.max(...yearsOf(R.s)));
+  const years = Array.from({ length: y1 - y0 + 1 }, (_, i) => y0 + i);
+  const grid = (s) => years.map((y) => Array.from({ length: 12 }, (_, m) => s.get(Date.UTC(y, m, 1)) ?? null));
+  const temp = grid(T.s), rain = grid(R.s);
+  // Baseline: each calendar month's mean over the baseline years (all of them must be present).
+  const by = years.map((y, i) => [y, i]).filter(([y]) => y >= baseline[0] && y <= baseline[1]);
+  const fullBaseline = by.length === baseline[1] - baseline[0] + 1 && by.every(([, i]) => temp[i].every((v) => v != null));
+  const base = Array.from({ length: 12 }, (_, m) => { const v = by.map(([, i]) => temp[i][m]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+  const anomaly = temp.map((row) => row.map((v, m) => (v == null || base[m] == null ? null : Math.round((v - base[m]) * 100) / 100)));
+  const periods = years.map(String);
+  return {
+    slug: "climate", kind: "heatmap", periods, months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    panels: [
+      { id: "temp", label: "Mean air temperature vs the 1991–2020 average for that month", unit: "°C", values: anomaly, raw: temp, scale: "diverging", baseline: { years: baseline, complete: fullBaseline, monthly: base.map((v) => (v == null ? null : Math.round(v * 100) / 100)) } },
+      { id: "rain", label: "Total rainfall in the month", unit: "mm", values: rain, scale: "sequential" },
+    ],
+    facts: climateFacts(years, temp, rain, anomaly),
+    stats: { periods: periods.length, entities: 2, series: { temp: T.label, rain: R.label }, baselineComplete: fullBaseline },
+  };
+}
+export function climateFacts(years, temp, rain, anomaly) {
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  const full = years.map((y, i) => ({ y, i })).filter(({ i }) => temp[i].every((v) => v != null) && rain[i].every((v) => v != null));
+  const annT = full.map(({ y, i }) => ({ year: y, temp: mean(temp[i]), rain: rain[i].reduce((a, b) => a + b, 0) }));
+  const by = (k, dir) => annT.slice().sort((a, b) => dir * (b[k] - a[k]))[0];
+  let wettestMonth = null, driestMonth = null, hottestAnom = null;
+  years.forEach((y, i) => rain[i].forEach((v, m) => {
+    if (v == null) return;
+    if (!wettestMonth || v > wettestMonth.mm) wettestMonth = { year: y, month: m, mm: v };
+    if (!driestMonth || v < driestMonth.mm) driestMonth = { year: y, month: m, mm: v };
+  }));
+  years.forEach((y, i) => anomaly[i].forEach((v, m) => { if (v != null && (!hottestAnom || v > hottestAnom.c)) hottestAnom = { year: y, month: m, c: v }; }));
+  const firstTen = annT.slice(0, 10), lastTen = annT.slice(-10);
+  return {
+    from: years[0], to: years.at(-1), fullYears: annT.length,
+    warmestYear: by("temp", 1), coolestYear: by("temp", -1), wettestYear: by("rain", 1), driestYear: by("rain", -1),
+    wettestMonth, driestMonth, hottestAnom,
+    decades: annT.length >= 20 ? { first: [firstTen[0].year, firstTen.at(-1).year, mean(firstTen.map((a) => a.temp))], last: [lastTen[0].year, lastTen.at(-1).year, mean(lastTen.map((a) => a.temp))] } : null,
+  };
+}
+
+// ---------- catalogue lookup for story sources ----------
+/**
+ * Find a dataset in the catalogue snapshot by title. `patterns` are tried in order; the first that
+ * matches exactly one non-deprecated dataset wins. Throws with every near title when none does.
+ */
+export function findByTitle(datasets, patterns, { near = /./ } = {}) {
+  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+  const live = datasets.filter((d) => !(d.deprecated || d.isDeprecated));
+  for (const re of patterns) {
+    const m = live.filter((d) => re.test(t(d)));
+    if (m.length === 1) return { id: m[0].id, name: m[0].name, agency: m[0].agency || m[0].managedBy || "" };
+  }
+  const close = live.filter((d) => near.test(t(d))).slice(0, 12).map((d) => `${d.id} "${d.name}"`);
+  throw new Error(`no unique dataset for ${patterns.map(String).join(" / ")}; near titles: ${close.join(" | ") || "none"}`);
 }
