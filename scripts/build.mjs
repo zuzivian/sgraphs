@@ -427,11 +427,14 @@ if (!process.env.SKIP_STORIES) {
       const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
       const all = datasets.filter((d) => !d.deprecated && /household/.test(t(d)) && /income/.test(t(d)) && /decile/.test(t(d)));
       const isChange = (d) => /\b(change|growth|increase|per cent|percentage)\b/.test(t(d));
-      const rank = (d) => { const m = incomeMeasure(d.name); return (m.real ? 0 : 4) + (m.perMember ? 2 : 0) + (m.cpf === "excluding" ? 1 : 0); };
-      const levels = all.filter((d) => !isChange(d)).sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length);
+      // Income tables only (an expenditure survey also has "income decile" columns), longest span first.
+      const isExpenditure = (d) => /expenditure|spending|consumption/.test(t(d));
+      const span = (d) => { const m = t(d).match(/(19|20)\d{2}\s+(19|20)\d{2}/); if (!m) return 0; const [a, b] = m[0].split(/\s+/).map(Number); return b - a; };
+      const rank = (d) => { const m = incomeMeasure(d.name); return (isExpenditure(d) ? 100 : 0) + (/income/.test(t(d)) && /by deciles?/.test(t(d)) ? 0 : 20) + (m.real ? 0 : 4) + (m.perMember ? 2 : 0) + (m.cpf === "excluding" ? 1 : 0); };
+      const levels = all.filter((d) => !isChange(d)).sort((a, b) => rank(a) - rank(b) || span(b) - span(a) || a.name.length - b.name.length);
       const changes = all.filter(isChange);
       log(`decile tables: ${all.length} (${levels.length} levels, ${changes.length} change/growth)`);
-      for (const d of levels) log(`  level  ${d.id} "${d.name}" real=${incomeMeasure(d.name).real}`);
+      for (const d of levels) log(`  level  ${d.id} "${d.name}" real=${incomeMeasure(d.name).real} rank=${rank(d)} span=${span(d)}`);
       for (const d of changes) log(`  change ${d.id} "${d.name}" (not used: not a level)`);
       if (!levels.length) throw new Error("no household income by decile level table in the catalogue snapshot");
       const ginis = datasets.filter((d) => !d.deprecated && /gini/.test(t(d))).sort((a, b) => (/resident employed households/.test(t(b)) - /resident employed households/.test(t(a))) || a.name.length - b.name.length);
