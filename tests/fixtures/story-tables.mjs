@@ -127,3 +127,31 @@ export function lfprTable({ from = 1991, to = 2025, overallAge = "15 & Over", sk
   }
   return { records, fields: ["_id", "year", "sex", "age", "lfpr"] };
 }
+
+/**
+ * Household income from work by decile, annual, wide: a section header row per CPF basis, then
+ * its ten deciles ("1st" .. "10th", or percentile ranges). Gini: a few series, one OECD-scale.
+ */
+export function incomeTables({ from = 2000, to = 2025, skipYears = [], decileLabel = (d) => `${d}${d === 1 ? "st" : d === 2 ? "nd" : d === 3 ? "rd" : "th"}`, giniScale = 1, giniFrom = 1998 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) if (!skipYears.includes(y)) years.push(y);
+  const f = ["_id", "DataSeries", ...years.map(String)];
+  const records = []; let id = 1;
+  for (const [sec, k] of [["Including Employer CPF Contributions", 1], ["Excluding Employer CPF Contributions", 0.88]]) {
+    records.push({ _id: id++, DataSeries: sec, ...Object.fromEntries(years.map((y) => [String(y), "na"])) });
+    for (let d = 1; d <= 10; d++) {
+      const base = [1500, 3000, 4300, 5500, 6900, 8400, 10300, 12800, 16800, 30000][d - 1];
+      const g = 1.03 + d * 0.0012;
+      records.push({ _id: id++, DataSeries: decileLabel(d), ...Object.fromEntries(years.map((y) => [String(y), String(Math.round(base * k * g ** (y - from) * (y === 2020 ? 0.97 : 1)))])) });
+    }
+  }
+  const gy = []; for (let y = to; y >= giniFrom; y--) gy.push(y);
+  const gf = ["_id", "DataSeries", ...gy.map(String)];
+  const peak = 2007;
+  const g = (y, off) => ((0.47 - Math.abs(y - peak) * 0.0035 + off) * giniScale).toFixed(3);
+  const gini = { fields: gf, records: [
+    { _id: 1, DataSeries: "Based On Household Income From Work Per Household Member Including Employer CPF Contributions", ...Object.fromEntries(gy.map((y) => [String(y), g(y, 0)])) },
+    { _id: 2, DataSeries: "After Accounting For Government Transfers And Taxes Per Household Member", ...Object.fromEntries(gy.map((y) => [String(y), g(y, -0.04)])) },
+    { _id: 3, DataSeries: "Based On Modified OECD Equivalence Scale", ...Object.fromEntries(gy.map((y) => [String(y), g(y, -0.02)])) },
+  ] };
+  return { income: { records, fields: f }, gini };
+}

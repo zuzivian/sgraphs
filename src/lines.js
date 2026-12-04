@@ -1,14 +1,20 @@
 // Animated line chart(s), vanilla SVG: the lines draw themselves up to the current period. One
 // panel per measure (small multiples, each with its own labelled y axis: never a dual axis), with
 // several series per panel coloured in fixed order and labelled at their leading point.
-// data: { periods: [labels], panels: [{ id, label, unit, series: [{ id, label, values: [n|null] }], note? }] }
+// data: { periods: [labels], panels: [{ id, label, unit, series: [{ id, label, values: [n|null] }],
+//   money? (values are S$), digits? (fixed decimals, e.g. a Gini), zero? (false: axis fits the data and says so),
+//   small? (a shorter panel) }] }
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const fmt = (v, unit) => (unit === "S$" ? `S$${formatNumber(Math.round(v))}` : `${formatNumber(v >= 100 ? Math.round(v) : v, v >= 1e5 ? "compact" : "full")}${unit && unit !== "S$" ? ` ${unit}` : ""}`);
+const isMoney = (pn) => pn.money || pn.unit === "S$";
+/** Value with its unit, for the readout and table. */
+const fmt = (v, pn) => (isMoney(pn) ? `S$${formatNumber(Math.round(v))}` : pn.digits != null ? v.toFixed(pn.digits) : `${formatNumber(v >= 100 ? Math.round(v) : v, v >= 1e5 ? "compact" : "full")}${pn.unit ? ` ${pn.unit}` : ""}`);
+/** Value only (the unit is in the panel title), for leading-point labels. */
+const fmtShort = (v, pn) => (isMoney(pn) ? `S$${formatNumber(Math.round(v))}` : pn.digits != null ? v.toFixed(pn.digits) : formatNumber(v >= 1e5 ? v : Math.round(v), v >= 1e5 ? "compact" : "full"));
 
 /** Path "d" for values[0..upto] (fractional upto tweens the last segment); gaps break the line. Pure. */
 export function linePath(values, upto, X, Y) {
@@ -36,8 +42,10 @@ export function mountLines(root, data, opts = {}) {
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;
     const narrow = W < 560;
-    const ph = narrow ? 230 : 280, gap = 18, M = { t: 28, r: narrow ? 96 : 120, b: 30, l: narrow ? 52 : 64 };
-    const H = data.panels.length * (ph + gap);
+    const gap = 18, M = { t: 28, r: narrow ? 96 : 120, b: 30, l: narrow ? 52 : 64 };
+    const heightOf = (pn) => (pn.small ? (narrow ? 150 : 170) : narrow ? 230 : 280);
+    const H = data.panels.reduce((a, pn) => a + heightOf(pn) + gap, 0);
+    let oy = 0;
     tl.plot.innerHTML = "";
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "chart lines-svg", role: "img", "aria-label": opts.describe || "" }, tl.plot);
     // Fixed x and y domains over the whole series, so the lines grow into a fixed frame.
@@ -45,15 +53,16 @@ export function mountLines(root, data, opts = {}) {
     const yearTicks = []; let lastYear = null;
     data.periods.forEach((p, i) => { const y = String(p).match(/\d{4}/)?.[0]; if (y && y !== lastYear) { lastYear = y; yearTicks.push([i, y]); } });
     const step = Math.ceil(yearTicks.length / (narrow ? 5 : 9));
-    const panels = data.panels.map((pn, k) => {
-      const oy = k * (ph + gap);
+    const panels = data.panels.map((pn) => {
+      const ph = heightOf(pn);
       const g = el("g", { transform: `translate(0,${oy})` }, svg);
+      oy += ph + gap;
       const vals = pn.series.flatMap((s) => s.values).filter((v) => v != null);
-      const ticks = niceTicks(Math.min(0, ...vals), Math.max(...vals), 4), y0 = ticks[0], y1 = ticks.at(-1);
+      const ticks = niceTicks(pn.zero === false ? Math.min(...vals) : Math.min(0, ...vals), Math.max(...vals), pn.small ? 3 : 4), y0 = ticks[0], y1 = ticks.at(-1);
       const Y = (v) => M.t + (1 - (v - y0) / (y1 - y0 || 1)) * (ph - M.t - M.b);
-      el("text", { x: 0, y: 14, class: "axis-label" }, g).textContent = `${pn.label} (${pn.unit})`;
+      el("text", { x: 0, y: 14, class: "axis-label" }, g).textContent = `${pn.label} (${pn.unit})${pn.zero === false && y0 > 0 ? " · axis does not start at 0" : ""}`;
       const grid = el("g", { class: "grid" }, g);
-      for (const t of ticks) { el("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t) }, grid); el("text", { x: M.l - 6, y: Y(t), dy: "0.32em", "text-anchor": "end", class: "tick" }, grid).textContent = pn.unit === "S$" ? `S$${formatNumber(t, "compact")}` : formatNumber(t, "compact"); }
+      for (const t of ticks) { el("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t) }, grid); el("text", { x: M.l - 6, y: Y(t), dy: "0.32em", "text-anchor": "end", class: "tick" }, grid).textContent = isMoney(pn) ? `S$${formatNumber(t, "compact")}` : pn.digits != null ? String(+t.toFixed(4)) : formatNumber(t, "compact"); }
       yearTicks.forEach(([i, y], n) => { if (n % step === 0) { el("line", { x1: X(i), x2: X(i), y1: M.t, y2: ph - M.b, class: "vgrid" }, grid); el("text", { x: X(i), y: ph - M.b + 16, "text-anchor": "middle", class: "tick" }, grid).textContent = y; } });
       const lines = pn.series.map((s, j) => {
         const path = el("path", { class: "line", style: `stroke:var(--series-${(j % 8) + 1})`, fill: "none" }, g);
@@ -88,13 +97,13 @@ export function mountLines(root, data, opts = {}) {
         const y = Math.max(p.y, prev + 12); prev = y;
         p.L.lab.setAttribute("visibility", "visible"); p.L.lab.setAttribute("x", (p.x + 7).toFixed(1)); p.L.lab.setAttribute("y", y.toFixed(1));
         // Unit is in the panel title; labels carry the value only (S$ kept, it is short).
-        p.L.lab.textContent = `${p.L.s.label} ${pn.unit === "S$" ? fmt(p.v, "S$") : formatNumber(p.v >= 1e5 ? p.v : Math.round(p.v), p.v >= 1e5 ? "compact" : "full")}`;
+        p.L.lab.textContent = `${p.L.s.label} ${fmtShort(p.v, pn)}`;
       }
     }
-    readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ` + data.panels.map((pn) => pn.series.map((s) => `${esc(s.label)} <b>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn.unit))}</b>`).join(" · ")).join(" · ");
+    readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ` + data.panels.map((pn) => pn.series.map((s) => `${esc(s.label)} <b>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn))}</b>`).join(" · ")).join(" · ");
     if (i !== tableAt) {
       tableAt = i;
-      table.querySelector(".lines-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Series</th><th scope="col">${esc(data.periods[i])}</th></tr></thead><tbody>${data.panels.flatMap((pn) => pn.series.map((s) => `<tr><th scope="row">${esc(s.label)} (${esc(pn.unit)})</th><td>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn.unit))}</td></tr>`)).join("")}</tbody></table></div>`;
+      table.querySelector(".lines-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Series</th><th scope="col">${esc(data.periods[i])}</th></tr></thead><tbody>${data.panels.flatMap((pn) => pn.series.map((s) => `<tr><th scope="row">${esc(s.label)} (${esc(pn.unit)})</th><td>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn))}</td></tr>`)).join("")}</tbody></table></div>`;
     }
   });
   const ro = new ResizeObserver(() => { if (Math.round(tl.plot.clientWidth) !== W) { parts = null; W = 0; tl.redraw(); } });

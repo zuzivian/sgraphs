@@ -1,6 +1,6 @@
 // Story pages (#/story/<slug>) and the home-page Stories shelf. Story data is static JSON
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
-import { STORIES, storyBySlug } from "./stories.js";
+import { STORIES, storyBySlug, storyOfWeek, spotlightFor } from "./stories.js";
 import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
@@ -23,11 +23,17 @@ export async function loadStory(slug, { signal } = {}) {
   } catch (e) { if (e.name === "AbortError") throw e; return null; }
 }
 
-/** Home shelf: one card per story with a still of its last period. Hidden if no story data. */
-export function renderStoryShelf(root, { signal } = {}) {
+/**
+ * Home shelf: Story of the week (rotates by ISO week, opens at its most dramatic period), then one
+ * card per story with a still of its last period. Uses the same story JSON the cards load anyway,
+ * so the weekly slot adds no requests. Cards whose data is missing are removed.
+ */
+export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
+  const wk = storyOfWeek(now);
   root.innerHTML = `
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
       <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
+      <div class="story-week" id="story-week" hidden></div>
       <ul class="story-row" role="list">${STORIES.map((s) => `
         <li class="story-card" data-slug="${s.slug}"><a href="#/story/${s.slug}">
           <span class="eyebrow">${esc(s.kicker)}</span>
@@ -41,16 +47,30 @@ export function renderStoryShelf(root, { signal } = {}) {
     loadStory(li.dataset.slug, { signal }).then((d) => {
       if (!d) return li.remove();
       li.querySelector(".story-thumb").appendChild(thumb(d));
+      if (li.dataset.slug === wk.story.slug) renderWeekly(root.querySelector("#story-week"), wk, d, li);
     }).catch(() => {});
   }
 }
+function renderWeekly(box, { story: s, week }, d, card) {
+  const sp = spotlightFor(s, d);
+  if (!sp || !box) return;
+  box.innerHTML = `<a href="#/story/${s.slug}?at=${encodeURIComponent(sp.at)}" class="week-card">
+      <span class="week-text"><span class="eyebrow">Story of the week · week ${week} · ${esc(s.kicker)}</span>
+        <span class="week-title">${esc(s.title)}</span>
+        <span class="week-hook">${esc(sp.hook)}</span>
+        <span class="story-cta">Open at ${esc(sp.at)} <span aria-hidden="true">→</span></span></span>
+      <span class="week-thumb" aria-hidden="true"></span></a>`;
+  box.querySelector(".week-thumb").appendChild(thumb(d, sp.index));
+  box.hidden = false;
+  card.remove(); // it is in the big slot; don't show it twice
+}
 
-/** Tiny static picture of the story's last period, for the shelf card. */
-function thumb(d) {
+/** Tiny static picture of the story at one period (default: its last), for shelf cards. */
+function thumb(d, at = d.periods.length - 1) {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 240 104");
-  const last = d.periods.length - 1;
+  const last = at;
   const label = `<text x="4" y="12" class="thumb-label">${esc(d.periods[last])}</text>`;
   const f1 = (v) => v.toFixed(1);
   if (d.kind === "barrace") {
@@ -62,11 +82,11 @@ function thumb(d) {
     svg.innerHTML = label + r.M.map((m, k) => { const y = 100 - (k + 1) * h; return `<rect x="${f1(120 - (m / max) * 100)}" y="${f1(y)}" width="${f1((m / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot"/><rect x="120" y="${f1(y)}" width="${f1((r.F[k] / max) * 100)}" height="${f1(h - 1)}" class="thumb-dot alt"/>`; }).join("");
   } else if (d.kind === "lines") {
     const pn = d.panels[0], vals = pn.series.flatMap((x) => x.values).filter((v) => v != null), lo = Math.min(...vals), hi = Math.max(...vals), n = d.periods.length;
-    svg.innerHTML = label + pn.series.map((x, j) => `<polyline fill="none" stroke-width="1.6" style="stroke:var(--series-${(j % 8) + 1})" points="${x.values.map((v, i) => (v == null ? "" : `${f1(8 + (i / (n - 1)) * 224)},${f1(98 - ((v - lo) / (hi - lo || 1)) * 78)}`)).filter(Boolean).join(" ")}"/>`).join("");
+    svg.innerHTML = label + pn.series.map((x, j) => `<polyline fill="none" stroke-width="1.6" style="stroke:var(--series-${(j % 8) + 1})" points="${x.values.map((v, i) => (v == null || i > last ? "" : `${f1(8 + (i / (n - 1)) * 224)},${f1(98 - ((v - lo) / (hi - lo || 1)) * 78)}`)).filter(Boolean).join(" ")}"/>`).join("");
   } else if (d.kind === "heatmap") {
     const p = d.panels[0], n = p.values.length, w = 224 / 12, h = Math.min(4, 84 / n);
     const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
-    svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
+    svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null || i > last ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
   } else {
     const pts = d.entities.map((e) => e.values[last]).filter(Boolean);
     const all = d.entities.flatMap((e) => e.values.filter(Boolean));
@@ -87,7 +107,7 @@ export async function renderStory(view, slug, { signal } = {}) {
     <article class="story">
       <header class="ds-head"><p class="eyebrow">Story · ${esc(s.kicker)}</p><h1 id="story-title" tabindex="-1">${esc(s.title)}</h1>
         <div class="story-narrative" id="story-narrative"></div></header>
-      <section class="panel"><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
+      <section class="panel"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
         <p class="note" id="story-size"></p></section>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
@@ -109,7 +129,7 @@ export async function renderStory(view, slug, { signal } = {}) {
   const accessed = new Date();
   $("#story-sources").innerHTML = sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a>${src.role ? ` <span class="src-role">(${esc(src.role)})</span>` : ""} · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
     <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
-  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" ? "years" : d.kind === "barrace" || d.kind === "lines" ? "months" : "quarters"}.</p>`);
+  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" || /^\d{4}$/.test(d.periods[0]) ? "years" : d.kind === "barrace" || d.kind === "lines" ? "months" : "quarters"}.</p>`);
   const chartRoot = $("#story-chart");
   chartRoot.innerHTML = "";
   const span = `${d.periods[0]} to ${d.periods.at(-1)}`;
@@ -118,11 +138,20 @@ export async function renderStory(view, slug, { signal } = {}) {
   // Highlights and legend filters live in the URL (?hl=punggol,bishan&group=east) so a view can be shared.
   const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
   const state = decodeHighlight(params(), d);
+  // ?at=<period> opens the story paused at that period (Story of the week links here).
+  const at = params().get("at"), startAt = at == null ? -1 : d.periods.indexOf(at);
   const onState = (st) => {
     const qs = encodeHighlight(params(), st).toString();
     history.replaceState(null, "", `#/story/${slug}${qs ? `?${qs}` : ""}`);
   };
-  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState });
+  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState, ...(startAt >= 0 ? { autoplay: false } : {}) });
+  if (startAt >= 0) {
+    chart.setPeriod(startAt);
+    const sp = spotlightFor(s, d), box = $("#story-spot");
+    box.innerHTML = `<p>${sp && sp.at === at ? esc(sp.hook) : `Opened at ${esc(at)}.`}</p><button type="button" class="btn" id="play-from-start">Play from ${esc(d.periods[0])} <span aria-hidden="true">▶</span></button>`;
+    box.hidden = false;
+    $("#play-from-start").addEventListener("click", () => { chart.setPeriod(0, true); chart.play(); });
+  }
   return () => chart.destroy();
 }
 const $ = (s) => document.querySelector(s);

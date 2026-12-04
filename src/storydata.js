@@ -662,3 +662,131 @@ export function buildLfpr(rows) {
     stats: { periods: periods.length, entities: bandLabels.length, seriesUsed: used.length, skippedYears: skipped, seriesNames: [...series.keys()], overallFound: { women: Boolean(overall.F), men: Boolean(overall.M) } },
   };
 }
+
+// ---------- household income by decile + Gini ----------
+const ORD = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
+/**
+ * Decile number (1-10) named by a row label, else null. Accepts "1st", "1st Decile", "Decile 1",
+ * "1st - 10th" / "91st-100th" (percentile ranges), "Lowest 10%" and "Highest 10%". Pure.
+ */
+export function decileOf(label) {
+  const l = String(label ?? "").toLowerCase().trim();
+  let m;
+  if ((m = l.match(/(\d+)(?:st|nd|rd|th)?\s*(?:-|–|to)\s*(\d+)(?:st|nd|rd|th)?/))) {
+    const lo = +m[1], hi = +m[2];
+    return hi % 10 === 0 && hi <= 100 && lo === hi - 9 ? hi / 10 : null;
+  }
+  if ((m = l.match(/decile\s*(\d{1,2})\b/)) && +m[1] >= 1 && +m[1] <= 10) return +m[1];
+  if ((m = l.match(/^(\d{1,2})(?:st|nd|rd|th)(?:\s*decile)?$/)) && +m[1] >= 1 && +m[1] <= 10) return +m[1];
+  if (/^(lowest|bottom)\s*10\s*(%|per ?cent)/.test(l)) return 1;
+  if (/^(highest|top)\s*10\s*(%|per ?cent)/.test(l)) return 10;
+  return null;
+}
+/**
+ * Decile series grouped by section: a wide SingStat table lists a header row ("Including Employer
+ * CPF Contributions") and then its deciles; a long table carries the section in other columns.
+ * Returns { grain, sections: Map(section -> Map(decile -> Map(t -> value))), others: [labels] }.
+ */
+export function decileSections(rows) {
+  const sections = new Map(), others = [];
+  let grain = null;
+  const put = (sec, d, s) => { if (!sections.has(sec)) sections.set(sec, new Map()); if (!sections.get(sec).has(d)) sections.get(sec).set(d, s); };
+  const wide = detectWide(rows.fields.filter((f) => f !== "_id"));
+  if (wide) {
+    const recs = rows.records.slice().sort((a, b) => (Number(a._id) || 0) - (Number(b._id) || 0));
+    let header = "";
+    for (const r of recs) {
+      const l = String(r[wide.labelField] ?? "").trim().replace(/\s+/g, " ");
+      const d = decileOf(l);
+      if (d == null) { header = l; others.push(l); continue; }
+      const s = new Map();
+      for (const pf of wide.periodFields) { const p = parsePeriod(pf), n = toNumber(r[pf]); if (p && n != null) { grain ??= p.grain; s.set(p.t, n); } }
+      put(header, d, s);
+    }
+  } else {
+    const t = seriesTable(rows);
+    grain = t.grain;
+    for (const [label, s] of t.series) {
+      const parts = label.split(" · "), k = parts.findIndex((x) => decileOf(x) != null);
+      if (k < 0) { others.push(label); continue; }
+      put(parts.filter((_, i) => i !== k).join(" · "), decileOf(parts[k]), s);
+    }
+  }
+  return { grain, sections, others };
+}
+/** What a household-income table measures, read from its title and section. Pure. */
+export function incomeMeasure(title, section = "") {
+  const t = `${title} ${section}`.toLowerCase();
+  const base = (t.match(/(?:at|in)\s*(\d{4})\s*(?:prices|dollars)/) || t.match(/(\d{4})\s*=\s*100/) || [])[1] || null;
+  return {
+    real: /\breal\b|constant|(?:at|in)\s*\d{4}\s*(?:prices|dollars)|inflation.adjusted|cpi.adjusted/.test(t),
+    base,
+    perMember: /per\s*(household\s*)?member|per\s*capita/.test(t),
+    cpf: /exclud\w*\s*employer\s*cpf/.test(t) ? "excluding" : /includ\w*\s*employer\s*cpf/.test(t) ? "including" : null,
+    fromWork: /from work|employment income/.test(t),
+  };
+}
+const DRAWN_DECILES = [1, 3, 5, 7, 9, 10];
+/**
+ * Household income by decile (lines, one per drawn decile) with the Gini coefficient on its own
+ * small panel. income: { rows, title }, gini: { rows, title } | null. Every year from the first
+ * to the last with income data is a period; missing years are null (lines break, not bridge).
+ */
+export function buildIncome(income, gini = null) {
+  const { grain, sections, others } = decileSections(income.rows);
+  if (grain !== "year") throw new Error(`expected annual series, got ${grain}`);
+  const full = [...sections].filter(([, m]) => m.size === 10);
+  if (!full.length) throw new Error(`no section with all 10 deciles (sections: ${[...sections].map(([k, m]) => `"${k}" ${m.size}`).join(", ") || "none"}; other rows: ${others.slice(0, 4).join(" | ")})`);
+  // Prefer the section including employer CPF (SingStat's headline basis), then the longest.
+  const score = ([k]) => (/includ/i.test(k) ? 2 : /exclud/i.test(k) ? 0 : 1);
+  const len = ([, m]) => Math.max(...[...m.values()].map((s) => s.size));
+  const [section, dec] = full.sort((a, b) => score(b) - score(a) || len(b) - len(a))[0];
+  const measure = incomeMeasure(income.title, section);
+  const ts = [...new Set([...dec.values()].flatMap((s) => [...s.keys()]))].sort((a, b) => a - b);
+  const y0 = new Date(ts[0]).getUTCFullYear(), y1 = new Date(ts.at(-1)).getUTCFullYear();
+  const years = []; for (let y = y0; y <= y1; y++) years.push(Date.UTC(y, 0, 1));
+  const periods = years.map((t) => formatPeriod(t, "year"));
+  const vals = (s) => years.map((t) => s.get(t) ?? null);
+  const all = new Map([...dec].map(([d, s]) => [d, vals(s)]));
+  const kept = years.filter((_, i) => [...all.values()].every((v) => v[i] != null));
+  const fi = years.indexOf(kept[0]), li = years.indexOf(kept.at(-1));
+  const deciles = [...all].sort((a, b) => a[0] - b[0]).map(([d, v]) => ({ d, first: v[fi], last: v[li], growthPct: (v[li] / v[fi] - 1) * 100 }));
+  const byGrowth = deciles.slice().sort((a, b) => b.growthPct - a.growthPct);
+  const r101 = (i) => all.get(10)[i] / all.get(1)[i];
+  const panels = [{
+    id: "income",
+    label: `Average monthly household income${measure.perMember ? " per household member" : ""}${measure.fromWork ? " from work" : ""}, by decile`,
+    unit: measure.real ? `S$${measure.base ? ` at ${measure.base} prices` : ", real terms"}` : "S$, nominal",
+    money: true,
+    series: DRAWN_DECILES.map((d) => ({ id: `d${d}`, label: d === 1 ? "1st (lowest)" : d === 10 ? "10th (highest)" : ORD(d), values: all.get(d) })),
+  }];
+  const facts = {
+    from: periods[fi], to: periods[li], section, measure, missingYears: missingYears(kept), drawn: DRAWN_DECILES,
+    deciles, fastest: byGrowth[0], slowest: byGrowth.at(-1), ratio10to1: [r101(fi), r101(li)],
+  };
+  const stats = { periods: periods.length, entities: 10, section, sections: [...sections].map(([k, m]) => `${k || "(no header)"}: ${m.size} deciles`), others, gini: null };
+  if (gini) {
+    const G = seriesTable(gini.rows);
+    if (G.grain !== "year") throw new Error(`Gini: expected annual series, got ${G.grain}`);
+    const keys = [...G.series.keys()];
+    const plain = keys.filter((k) => !/oecd|equivalen/i.test(k));
+    const pool = plain.length ? plain : keys;
+    const after = pool.find((k) => /after/i.test(k));
+    const before = pool.find((k) => k !== after && /original|before|from work/i.test(k)) || pool.find((k) => k !== after);
+    const chosen = [before, after].filter(Boolean);
+    const scale = Math.max(...chosen.flatMap((k) => [...G.series.get(k).values()])) > 1 ? 100 : 1;
+    const series = chosen.map((k) => ({ id: k === after ? "after" : "before", label: k === after ? "After transfers & taxes" : "From work", values: years.map((t) => { const v = G.series.get(k).get(t); return v == null ? null : +(v / scale).toFixed(3); }) }));
+    const gFacts = series.map((s) => {
+      const idx = s.values.map((v, i) => [v, i]).filter(([v]) => v != null);
+      if (!idx.length) return null;
+      const peak = idx.reduce((a, b) => (b[0] > a[0] ? b : a)), low = idx.reduce((a, b) => (b[0] < a[0] ? b : a));
+      return { id: s.id, label: s.label, first: { at: periods[idx[0][1]], v: idx[0][0] }, last: { at: periods[idx.at(-1)[1]], v: idx.at(-1)[0] }, peak: { at: periods[peak[1]], v: peak[0] }, low: { at: periods[low[1]], v: low[0] } };
+    }).filter(Boolean);
+    if (gFacts.length) {
+      panels.push({ id: "gini", label: "Gini coefficient", unit: "0 = equal, 1 = unequal", digits: 3, zero: false, small: true, series });
+      facts.gini = { series: gFacts, perMember: /per\s*(household\s*)?member/i.test(`${gini.title} ${chosen.join(" ")}`), scaled: scale !== 1 };
+      stats.gini = { chosen, all: keys, dropped: keys.filter((k) => !chosen.includes(k)), yearsBefore: [...new Set(chosen.flatMap((k) => [...G.series.get(k).keys()]))].filter((t) => t < years[0]).length };
+    }
+  }
+  return { slug: "household-income", kind: "lines", periods, panels, facts, stats };
+}
