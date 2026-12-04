@@ -6,12 +6,15 @@
 //   SMOKE_IDS=d_a,d_b,d_c     datasets to smoke-fetch (default: two known datasets + one from the snapshot)
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
+//   SKIP_STORIES=1            skip pre-building dist/stories/*.json
 import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
 import { CONFIG as APP } from "../src/config.js";
 import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable } from "../src/parse.js";
 import { UPSTREAM } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
+import { buildHdbTowns } from "../src/storydata.js";
+import { STORIES } from "../src/stories.js";
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -116,7 +119,12 @@ if (!process.env.SKIP_SMOKE) {
 
 // ---------- 3. precompute featured cards from FULL tables (paged, capped) ----------
 const CARD_MAX_ROWS = 50000;
-async function fetchAllRows(id) {
+const rowsCache = new Map(); // id -> promise; featured cards and stories share full-table fetches
+function fetchAllRows(id) {
+  if (!rowsCache.has(id)) rowsCache.set(id, fetchAllRowsNow(id));
+  return rowsCache.get(id);
+}
+async function fetchAllRowsNow(id) {
   const records = []; let fields = [], total = 0;
   for (let offset = 0; offset < CARD_MAX_ROWS; offset += 2500) {
     const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=2500&offset=${offset}`));
@@ -171,4 +179,30 @@ if (!process.env.SKIP_FEATURED) {
   // Ids that failed to fetch are left out, so the browser retries them lazily; null hides a card.
   writeFileSync(new URL("featured.json", out), JSON.stringify({ builtAt: new Date().toISOString(), cards }));
   console.log(`wrote dist/featured.json: ${ok}/${FEATURED.length} cards ready`);
+}
+
+// ---------- 4. stories: pre-built so story pages make no API calls ----------
+if (!process.env.SKIP_STORIES) {
+  console.log("\n--- stories ---");
+  const builders = {
+    "hdb-towns": async () => {
+      const [resaleId, rentId] = STORIES.find((s) => s.slug === "hdb-towns").sources.map((x) => x.id);
+      return buildHdbTowns(await fetchAllRows(resaleId), await fetchAllRows(rentId), { from: 2008 });
+    },
+  };
+  mkdirSync(new URL("stories/", out), { recursive: true });
+  for (const [slug, make] of Object.entries(builders)) {
+    try {
+      const story = await make();
+      const st = story.stats;
+      writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
+      console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities} rowsUsed=${JSON.stringify(st.rowsUsed)}`);
+      for (const d of st.dropped) console.log(`     dropped ${d.town}: ${d.reason}`);
+      const gappy = story.entities.filter((e) => e.gaps).map((e) => `${e.label}(${e.gaps})`);
+      if (gappy.length) console.log(`     gaps (quarters with no figure, left blank): ${gappy.join(", ")}`);
+      if (story.facts) console.log(`     facts: ${JSON.stringify(story.facts)}`);
+    } catch (e) {
+      console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
+    }
+  }
 }

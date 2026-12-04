@@ -309,6 +309,122 @@ test("stacked-measure tables chart one measure, switchable via a Measure select"
   await ctx.close();
 });
 
+// ---- stories ----
+const storyJSON = async () => {
+  const { hdbTownTables } = await import("./fixtures/hdb-towns-tables.mjs");
+  const { buildHdbTowns } = await import("../src/storydata.js");
+  const t = hdbTownTables();
+  return JSON.stringify({ ...buildHdbTowns(t.resale, t.rent), builtAt: "2026-12-04T00:00:00Z" });
+};
+async function storyPage({ reducedMotion = "no-preference", width = 1280 } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion });
+  const p = await ctx.newPage();
+  const errors = []; p.on("pageerror", (e) => errors.push(e.message));
+  const body = await storyJSON();
+  let api = 0;
+  await p.route("**/stories/hdb-towns.json", (r) => r.fulfill({ contentType: "application/json", body }));
+  await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+  await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: '{"cards":{}}' }));
+  await p.route(/data\.gov\.sg/, (r) => { api++; r.fulfill({ status: 404, body: "{}" }); });
+  return { p, ctx, errors, api: () => api };
+}
+const periodIdx = (p) => p.locator(".bubble-controls input[type=range]").inputValue().then(Number);
+
+test("story: renders from static JSON, autoplays, pauses, narrative is computed", async () => {
+  const { p, ctx, errors, api } = await storyPage();
+  await p.goto(BASE + "#/story/hdb-towns");
+  await p.locator(".bubble").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".bubble").count(), 23);
+  assert.match(await p.locator("#story-narrative").textContent(), /typical \(median\) price went from S\$[\d,]+ in 2008 Q1 to S\$[\d,]+ in 2026 Q2 \(up \d+%\)/);
+  assert.match(await p.locator("#story-notice").textContent(), /does not mean one causes the other/);
+  assert.equal(await p.locator(".guide").count(), 3);
+  assert.match(await p.locator(".axis-label").first().textContent(), /Median 4-room resale price \(S\$\)/);
+  // Autoplay (motion allowed): the period advances on its own.
+  await p.waitForFunction(() => Number(document.querySelector(".bubble-controls input[type=range]").value) >= 2, null, { timeout: 8000 });
+  await p.getByRole("button", { name: "Pause" }).click();
+  const at = await periodIdx(p);
+  await p.waitForTimeout(700);
+  assert.equal(await periodIdx(p), at, "paused");
+  await p.getByRole("button", { name: "Play" }).waitFor();
+  assert.match(await p.locator("#story-sources").textContent(), /Housing & Development Board\. \(\d{4}\)\. Median Resale Prices for Registered Applications by Town and Flat Type \[Data set\]/);
+  assert.equal(api(), 0, "no data.gov.sg calls on a story page");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("story: keyboard (Space, arrows, Home/End) and pinned trails", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.goto(BASE + "#/story/hdb-towns");
+  await p.locator(".bubble").first().waitFor({ timeout: 15000 });
+  await p.locator(".bubble-plot").focus();
+  await p.keyboard.press("End");
+  assert.equal(await periodIdx(p), 73);
+  await p.keyboard.press("ArrowLeft"); await p.keyboard.press("ArrowLeft");
+  assert.equal(await periodIdx(p), 71);
+  await p.keyboard.press("Home");
+  assert.equal(await periodIdx(p), 0);
+  await p.keyboard.press("ArrowRight");
+  assert.equal(await p.locator(".period-out").textContent(), "2008 Q2");
+  assert.match(await p.locator("[data-live]").textContent(), /2008 Q2/);
+  await p.keyboard.press(" ");
+  await p.getByRole("button", { name: "Pause" }).waitFor();
+  await p.keyboard.press(" ");
+  await p.getByRole("button", { name: "Play" }).waitFor();
+  // Pin a town: its trail is drawn; Enter on a focused bubble toggles too.
+  await p.keyboard.press("End");
+  await p.locator('.bubble[data-id="PUNGGOL"]').click();
+  const pts = (await p.locator(".trail").getAttribute("points")).trim().split(" ").length;
+  assert.ok(pts > 50, `trail has ${pts} points`);
+  await p.locator('.bubble[data-id="PUNGGOL"]').focus();
+  await p.keyboard.press("Enter");
+  await p.locator(".bubble-plot").focus();
+  assert.match(await p.locator('.bubble[data-id="PUNGGOL"]').getAttribute("aria-label"), /^Punggol, 2026 Q2: Median 4-room resale price S\$[\d,]+/);
+  // Log scale toggle is labelled on the axis.
+  await p.getByLabel("Log x").check();
+  assert.match(await p.locator(".axis-label").first().textContent(), /log scale/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("story: reduced motion means no autoplay and whole-period steps", async () => {
+  const { p, ctx } = await storyPage({ reducedMotion: "reduce" });
+  await p.goto(BASE + "#/story/hdb-towns");
+  await p.locator(".bubble").first().waitFor({ timeout: 15000 });
+  await p.waitForTimeout(1500);
+  assert.equal(await periodIdx(p), 0, "did not autoplay");
+  await p.getByRole("button", { name: "Play" }).click();
+  // Sample positions: with reduced motion a bubble only ever sits at a period's exact value.
+  const d = JSON.parse(await storyJSON());
+  const amk = d.entities.find((e) => e.id === "ANG MO KIO");
+  const seen = new Set();
+  for (let k = 0; k < 12; k++) {
+    const cx = await p.locator('.bubble[data-id="ANG MO KIO"]').getAttribute("cx");
+    seen.add(cx);
+    await p.waitForTimeout(150);
+  }
+  const i = await periodIdx(p);
+  assert.ok(i >= 1 && i <= 3, `stepped to ${i}`);
+  assert.ok(seen.size <= 4, `few distinct positions (${seen.size}), no tweening`);
+  await p.getByRole("button", { name: "Pause" }).click();
+  assert.ok(amk.values[i]);
+  await ctx.close();
+});
+
+test("story: shelf on the home page; missing story data degrades gracefully", async () => {
+  const { p, ctx, errors } = await storyPage();
+  await p.goto(BASE);
+  await p.locator(".story-card .thumb-dot").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".story-card").count(), 1);
+  await p.locator(".story-card a").click();
+  await p.waitForURL(/#\/story\/hdb-towns/);
+  await p.unroute("**/stories/hdb-towns.json");
+  await p.route("**/stories/*.json", (r) => r.fulfill({ status: 404, body: "" }));
+  await p.goto(BASE + "#/story/nope");
+  await p.getByText("No such story").waitFor();
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("footer carries the licence notice", async () => {
   const { p, ctx } = await page(1280);
   await p.goto(BASE);

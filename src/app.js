@@ -8,6 +8,7 @@ import { renderChart } from "./chart.js";
 import { renderShelves, readyCards } from "./cards.js";
 import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, download, svgToPNG } from "./research.js";
 import { FEATURED } from "./featured.js";
+import { renderStory, renderStoryShelf } from "./storypage.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -69,6 +70,8 @@ function parseHash() {
   const h = location.hash.replace(/^#/, "") || "/";
   const [path, qs = ""] = h.split("?");
   const params = new URLSearchParams(qs);
+  const st = path.match(/^\/story\/([\w-]+)/);
+  if (st) return { name: "story", slug: st[1], params };
   const m = path.match(/^\/d\/([\w-]+)/);
   return m ? { name: "dataset", id: m[1], params } : { name: "home", params };
 }
@@ -80,9 +83,15 @@ function setParams(params, replace = true) {
   if (replace) history.replaceState(null, "", url); else location.hash = url;
 }
 
+let storyCleanup = null;
 function render() {
   const r = parseHash();
-  if (r.name === "dataset") renderDataset(r);
+  storyCleanup?.(); storyCleanup = null;
+  if (r.name === "story") {
+    homeMounted = false; homeCtl?.abort(); routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
+    const ctl = (routeCtl = new AbortController());
+    renderStory(view, r.slug, { signal: ctl.signal }).then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
+  } else if (r.name === "dataset") renderDataset(r);
   else renderHome(r);
 }
 window.addEventListener("hashchange", render);
@@ -114,11 +123,13 @@ function renderHome(r) {
         </div>
       </section>
       <p class="status" id="status" role="status" aria-live="polite"></p>
+      <div id="stories" class="shelves"></div>
       <div id="shelves" class="shelves"></div>
       <section aria-labelledby="results-h" id="results-section"><h2 id="results-h" class="section-h"></h2><ol class="results" id="results"></ol></section>`;
     homeMounted = true;
     homeCtl?.abort();
     homeCtl = new AbortController();
+    renderStoryShelf($("#stories"), { signal: homeCtl.signal });
     renderShelves($("#shelves"), { signal: homeCtl.signal });
     $("#surprise").addEventListener("click", () => {
       // Only datasets whose card loaded and charted; fall back to the whole featured list.
@@ -148,6 +159,7 @@ function refreshHome() {
   // Featured shelves are the default; searching, filtering or "browse all" shows the list.
   const browsing = Boolean(q.trim() || agency || r.params.has("all"));
   $("#shelves").hidden = browsing;
+  $("#stories").hidden = browsing;
   $("#results-section").hidden = !browsing;
   $("#browse-all").hidden = browsing;
 
