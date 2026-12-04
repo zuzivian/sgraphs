@@ -42,15 +42,68 @@ export function legendSizes(max) {
 }
 
 /**
- * Mount the chart into `root`. Returns { destroy, setPeriod, play, pause }.
- * opts: { autoplay = true, msPerPeriod = 450, describe }
+ * Greedy label placement. items: [{ id, x, y, r, w, h, priority, force }]: a label is tried to the
+ * right of its bubble, then to the left. Forced labels (highlighted / hovered) go first and always
+ * stay; the rest go largest-priority first and are dropped when they would overlap a placed label
+ * or leave `bounds`, or once `max` unforced labels are placed. Returns Map(id -> { x, y, anchor }).
+ * Pure; exported for tests.
+ */
+export function placeLabels(items, { bounds = null, max = Infinity, obstacles = [] } = {}) {
+  const placed = obstacles.slice(), out = new Map();
+  const hit = (b) => placed.some((p) => b.x0 < p.x1 && b.x1 > p.x0 && b.y0 < p.y1 && b.y1 > p.y0);
+  const inside = (b) => !bounds || (b.x0 >= bounds.x0 && b.x1 <= bounds.x1 && b.y0 >= bounds.y0 && b.y1 <= bounds.y1);
+  const order = items.slice().sort((a, b) => (b.force ? 1 : 0) - (a.force ? 1 : 0) || b.priority - a.priority || String(a.id).localeCompare(String(b.id)));
+  let free = 0;
+  for (const it of order) {
+    if (!it.force && free >= max) continue;
+    const gap = 3, y0 = it.y - it.h / 2;
+    const right = { x0: it.x + it.r + gap, x1: it.x + it.r + gap + it.w, y0, y1: y0 + it.h, anchor: "start", tx: it.x + it.r + gap };
+    const left = { x0: it.x - it.r - gap - it.w, x1: it.x - it.r - gap, y0, y1: y0 + it.h, anchor: "end", tx: it.x - it.r - gap };
+    const pick = [right, left].find((b) => !hit(b) && inside(b)) || (it.force ? right : null);
+    if (!pick) continue;
+    placed.push(pick);
+    out.set(it.id, { x: pick.tx, y: it.y, anchor: pick.anchor });
+    if (!it.force) free++;
+  }
+  return out;
+}
+/** Highlight state <-> URL params (?hl=punggol,bishan&group=east). Pure; exported for tests. */
+export function decodeHighlight(params, data) {
+  const ids = new Map((data.entities || []).map((e) => [String(e.id).toLowerCase(), e.id]));
+  const groups = new Set((data.groups?.items || []).map((g) => g.id));
+  const list = (k) => String(params.get(k) || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return { hl: [...new Set(list("hl").map((x) => ids.get(x)).filter(Boolean))].slice(0, 3), groups: list("group").filter((g) => groups.has(g)) };
+}
+export function encodeHighlight(params, { hl = [], groups = [] }) {
+  const p = new URLSearchParams(params);
+  hl.length ? p.set("hl", hl.map((x) => String(x).toLowerCase()).join(",")) : p.delete("hl");
+  groups.length ? p.set("group", groups.join(",")) : p.delete("group");
+  return p;
+}
+export const HIGHLIGHT_COLOURS = ["#1b2326", "#b83a4b", "#6a4ce2"];
+
+/**
+ * Mount the chart into `root`. Returns { destroy, setPeriod, play, pause, highlight }.
+ * opts: { autoplay = true, msPerPeriod = 450, describe, state: { hl, groups }, onState(state) }
  */
 export function mountBubble(root, data, opts = {}) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const msPer = opts.msPerPeriod ?? 450;
   const N = data.periods.length;
   let f = 0, playing = false, raf = 0, lastTs = 0, stepTimer = 0;
-  let pinned = null, hovered = null;
+  let hovered = null;
+  // Highlighted entities (max 3, each its own colour) and legend groups; both shareable via URL.
+  const byId = new Map(data.entities.map((e) => [e.id, e]));
+  let hl = (opts.state?.hl || []).filter((id) => byId.has(id)).slice(0, 3);
+  let groupsOn = new Set(opts.state?.groups || []);
+  const groupItems = data.groups?.items || [];
+  const groupIndex = new Map(groupItems.map((g, k) => [g.id, k]));
+  const colourOf = (e) => (e.group === "other" ? "var(--ink-3)" : groupIndex.has(e.group) ? `var(--series-${(groupIndex.get(e.group) % 8) + 1})` : "var(--series-1)");
+  const emit = () => opts.onState?.({ hl: hl.slice(), groups: [...groupsOn] });
+  function toggleHl(id) {
+    hl = hl.includes(id) ? hl.filter((x) => x !== id) : [...hl, id].slice(-3);
+    renderTools(); draw(); emit();
+  }
   const scale = { x: data.x.scale || "linear", y: data.y.scale || "linear" };
   const sized = data.size && data.size.constant === false && data.size.max > 0;
   const fmtN = (v) => `${formatNumber(Math.round(v))}${data.size?.unit ? " " + data.size.unit : ""}`;
@@ -64,12 +117,39 @@ export function mountBubble(root, data, opts = {}) {
       <label class="check"><input type="checkbox" data-axis="x"${scale.x === "log" ? " checked" : ""}> Log x</label>
       <label class="check"><input type="checkbox" data-axis="y"${scale.y === "log" ? " checked" : ""}> Log y</label>
     </div>
+    <div class="bubble-tools">
+      <label class="hl-pick">Highlight ${esc((opts.entityLabel || "item").toLowerCase())}
+        <input type="search" list="hl-list-${opts.id || "b"}" placeholder="Type a name" autocomplete="off"></label>
+      <datalist id="hl-list-${opts.id || "b"}">${data.entities.map((e) => `<option value="${esc(e.label)}"></option>`).join("")}</datalist>
+      <span class="hl-chips" aria-live="polite"></span>
+      <div class="group-legend" role="group" aria-label="${esc(data.groups?.label || "Colour")}"></div>
+    </div>
     <div class="bubble-plot" tabindex="0" role="group" aria-label="${esc(opts.describe || "Animated bubble chart")}. Space plays or pauses; left and right arrows step; Home and End jump."></div>
     <p class="sr-only" aria-live="polite" data-live></p>
     <div class="tooltip" aria-hidden="true"></div>
     <details class="table-view"><summary>Data for this period</summary><div class="bubble-table"></div></details>`;
   const plot = root.querySelector(".bubble-plot"), btn = root.querySelector(".play"), range = root.querySelector("input[type=range]");
   const out = root.querySelector(".period-out"), tip = root.querySelector(".tooltip"), live = root.querySelector("[data-live]");
+  const pick = root.querySelector(".hl-pick input"), chips = root.querySelector(".hl-chips"), legend = root.querySelector(".group-legend");
+  pick.addEventListener("change", () => {
+    const e = data.entities.find((x) => x.label.toLowerCase() === pick.value.trim().toLowerCase());
+    if (e && !hl.includes(e.id)) toggleHl(e.id);
+    pick.value = "";
+  });
+  function renderTools() {
+    chips.innerHTML = hl.map((id, k) => `<button type="button" class="chip hl-chip" data-id="${esc(id)}" style="--hl:${HIGHLIGHT_COLOURS[k]}" aria-label="Remove highlight: ${esc(byId.get(id).label)}"><span class="hl-dot" aria-hidden="true"></span>${esc(byId.get(id).label)} <span aria-hidden="true">×</span></button>`).join("") +
+      (hl.length ? `<button type="button" class="btn small hl-clear">Clear</button>` : "");
+    chips.querySelectorAll(".hl-chip").forEach((b) => b.addEventListener("click", () => toggleHl(b.dataset.id)));
+    chips.querySelector(".hl-clear")?.addEventListener("click", () => { hl = []; renderTools(); draw(); emit(); });
+    legend.innerHTML = groupItems.length
+      ? `<span class="legend-title">${esc(data.groups.label)}:</span>` + groupItems.map((g) => `<button type="button" class="legend-item" data-group="${esc(g.id)}" aria-pressed="${groupsOn.has(g.id)}"><span class="swatch" style="--c:${g.id === "other" ? "var(--ink-3)" : `var(--series-${(groupIndex.get(g.id) % 8) + 1})`}" aria-hidden="true"></span>${esc(g.label)}</button>`).join("") +
+        (data.groups.unmapped?.length ? `<span class="note">Not mapped: ${esc(data.groups.unmapped.join(", "))}</span>` : "")
+      : `<span class="note">One colour: no category in this data groups the ${esc((opts.entityLabel || "item").toLowerCase())}s.</span>`;
+    legend.querySelectorAll(".legend-item").forEach((b) => b.addEventListener("click", () => {
+      const g = b.dataset.group; groupsOn.has(g) ? groupsOn.delete(g) : groupsOn.add(g); renderTools(); draw(); emit();
+    }));
+  }
+  renderTools();
 
   // Fixed domains across ALL periods so movement means change, not rescaling.
   const all = data.entities.flatMap((e) => e.values.filter(Boolean));
@@ -77,6 +157,7 @@ export function mountBubble(root, data, opts = {}) {
   const [x0, x1] = ext(0), [y0, y1] = ext(1);
 
   let W = 0, H = 0, svg, X, Y, M, circles = new Map(), trail, trailDots, bgLabel, rMax = 26, orderAt = -1;
+  let labelLayer, labels = new Map(), narrowLabels = false, plotBounds = null, frameNo = 0, lastPlace = null;
   function axis(kind, lo, hi, len, start, invert) {
     if (scale[kind] === "log") {
       const a = Math.log10(lo * 0.9), b = Math.log10(hi * 1.1);
@@ -116,7 +197,7 @@ export function mountBubble(root, data, opts = {}) {
       const lx = x1, ly = (gd.value * lx) / 12;
       if (Y(ly) > M.t && Y(ly) < M.t + ih) el("text", { x: X(lx) - 4, y: Y(ly) - 6, "text-anchor": "end", class: "guide-label" }, guides).textContent = gd.label;
     }
-    trail = el("polyline", { class: "trail", fill: "none" }, svg);
+    trail = el("g", { class: "trails" }, svg);
     trailDots = el("g", { class: "trail-dots" }, svg);
     circles = new Map();
     const r = narrow ? 7 : 9;
@@ -135,15 +216,20 @@ export function mountBubble(root, data, opts = {}) {
       }
     }
     for (const e of data.entities) {
-      const c = el("circle", { r, class: "bubble", tabindex: 0, role: "button", "data-id": e.id }, svg);
+      const c = el("circle", { r, class: "bubble", tabindex: 0, role: "button", "data-id": e.id, style: `--c:${colourOf(e)}`, ...(e.group ? { "data-group": e.group } : {}) }, svg);
       c.addEventListener("pointerenter", () => { hovered = e; draw(); showTip(e, c); });
       c.addEventListener("pointerleave", () => { hovered = null; tip.style.display = "none"; draw(); });
       c.addEventListener("focus", () => { hovered = e; draw(); showTip(e, c); });
       c.addEventListener("blur", () => { hovered = null; tip.style.display = "none"; draw(); });
-      c.addEventListener("click", () => { pinned = pinned === e ? null : e; draw(); });
-      c.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); pinned = pinned === e ? null : e; draw(); } });
+      c.addEventListener("click", () => toggleHl(e.id));
+      c.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); toggleHl(e.id); } });
       circles.set(e.id, { c, e });
     }
+    labelLayer = el("g", { class: "bubble-labels", "aria-hidden": "true" }, svg);
+    labels = new Map(data.entities.map((e) => [e.id, el("text", { class: "bubble-label", dy: "0.32em" }, labelLayer)]));
+    labels.forEach((t, id) => { t.textContent = byId.get(id).label; });
+    narrowLabels = narrow;
+    plotBounds = { x0: M.l, x1: W - M.r, y0: M.t, y1: H - M.b };
     draw();
   }
   function showTip(e, c) {
@@ -162,32 +248,67 @@ export function mountBubble(root, data, opts = {}) {
       // Big bubbles behind small ones, so none is hidden.
       orderAt = i;
       const parent = [...circles.values()][0]?.c.parentNode;
-      [...circles.values()].sort((a, b) => (b.e.values[i]?.[2] ?? 0) - (a.e.values[i]?.[2] ?? 0)).forEach(({ c }) => parent.appendChild(c));
+      [...circles.values()].sort((a, b) => (b.e.values[i]?.[2] ?? 0) - (a.e.values[i]?.[2] ?? 0)).forEach(({ c }) => parent.insertBefore(c, labelLayer));
     }
     bgLabel.textContent = data.periods[Math.floor(f)];
+    const focus = hl.length || groupsOn.size;
+    const isOn = (e) => hl.includes(e.id) || (groupsOn.size && groupsOn.has(e.group));
+    const pos = new Map();
     for (const { c, e } of circles.values()) {
       const v = valueAt(e.values, f);
       if (!v) { c.setAttribute("visibility", "hidden"); continue; }
       c.setAttribute("visibility", "visible");
-      c.setAttribute("cx", X(v[0]).toFixed(1)); c.setAttribute("cy", Y(v[1]).toFixed(1));
+      const cx = X(v[0]), cy = Y(v[1]);
+      c.setAttribute("cx", cx.toFixed(1)); c.setAttribute("cy", cy.toFixed(1));
+      let rr = Number(c.getAttribute("r"));
       if (sized) {
-        const rr = radiusFor(v[2], data.size.max, rMax);
-        c.setAttribute("r", (rr ?? 4).toFixed(1));
-        c.classList.toggle("nocount", rr == null);
+        const rs = radiusFor(v[2], data.size.max, rMax);
+        rr = rs ?? 4;
+        c.setAttribute("r", rr.toFixed(1));
+        c.classList.toggle("nocount", rs == null);
       }
-      c.classList.toggle("active", e === pinned || e === hovered);
-      c.classList.toggle("dim", Boolean((pinned || hovered) && e !== pinned && e !== hovered));
+      pos.set(e.id, { x: cx, y: cy, r: rr, size: sized ? v[2] ?? 0 : 0 });
+      const k = hl.indexOf(e.id);
+      c.classList.toggle("active", e === hovered || k >= 0);
+      c.style.setProperty("--ring", k >= 0 ? HIGHLIGHT_COLOURS[k] : "var(--ink)");
+      c.classList.toggle("dim", Boolean(focus ? !isOn(e) && e !== hovered : hovered && e !== hovered));
       const vi = e.values[i];
-      c.setAttribute("aria-label", vi ? `${e.label}, ${data.periods[i]}: ${data.x.label} ${money(vi[0], data.x.unit)}, ${data.y.label} ${money(vi[1], data.y.unit)}${sized ? `, ${data.size.label} ${vi[2] == null ? "not available" : fmtN(vi[2])}` : ""}${pinned === e ? ", trail pinned" : ""}` : `${e.label}: no data for ${data.periods[i]}`);
+      c.setAttribute("aria-label", vi ? `${e.label}, ${data.periods[i]}: ${data.x.label} ${money(vi[0], data.x.unit)}, ${data.y.label} ${money(vi[1], data.y.unit)}${sized ? `, ${data.size.label} ${vi[2] == null ? "not available" : fmtN(vi[2])}` : ""}${e.group && groupIndex.has(e.group) ? `, ${groupItems[groupIndex.get(e.group)].label}` : ""}${k >= 0 ? ", highlighted" : ""}` : `${e.label}: no data for ${data.periods[i]}`);
     }
-    const t = pinned || hovered;
-    trailDots.innerHTML = "";
-    if (t) {
+    // Labels: every frame when paused or stepping; every 3rd frame while tweening.
+    if (!playing || reduce || frameNo++ % 3 === 0 || !lastPlace) {
+      const items = [];
+      for (const [id, p] of pos) {
+        const e = byId.get(id), t = labels.get(id);
+        const w = t.getComputedTextLength?.() || e.label.length * 6.2;
+        items.push({ id, x: p.x, y: p.y, r: p.r, w, h: 12, priority: sized ? p.size : -p.y, force: hl.includes(id) || e === hovered });
+      }
+      // Highlighted bubbles are obstacles: other labels never sit on top of them.
+      const obstacles = hl.map((id) => pos.get(id)).filter(Boolean).map((p) => ({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r }));
+      lastPlace = placeLabels(items, { bounds: plotBounds, max: narrowLabels ? 6 : Infinity, obstacles });
+    }
+    for (const [id, t] of labels) {
+      const p = pos.get(id), at = lastPlace.get(id);
+      if (!p || !at) { t.setAttribute("visibility", "hidden"); continue; }
+      // While tweening between placements, follow the bubble.
+      const dx = at.anchor === "start" ? p.r + 3 : -(p.r + 3);
+      t.setAttribute("visibility", "visible");
+      t.setAttribute("x", (p.x + dx).toFixed(1)); t.setAttribute("y", p.y.toFixed(1));
+      t.setAttribute("text-anchor", at.anchor);
+      const k = hl.indexOf(id);
+      t.classList.toggle("on", k >= 0 || byId.get(id) === hovered);
+      t.style.setProperty("--ring", k >= 0 ? HIGHLIGHT_COLOURS[k] : "var(--ink)");
+      t.classList.toggle("dim", Boolean(focus && !isOn(byId.get(id)) && byId.get(id) !== hovered));
+    }
+    // Trails: one per highlighted entity in its colour, plus the hovered one.
+    trail.innerHTML = ""; trailDots.innerHTML = "";
+    const trailFor = [...hl.map((id, k) => [byId.get(id), HIGHLIGHT_COLOURS[k]]), ...(hovered && !hl.includes(hovered.id) ? [[hovered, "var(--accent)"]] : [])];
+    for (const [t, colour] of trailFor) {
       const pts = [];
-      for (let k = 0; k <= Math.floor(f); k++) { const v = t.values[k]; if (v) { pts.push(`${X(v[0]).toFixed(1)},${Y(v[1]).toFixed(1)}`); el("circle", { cx: X(v[0]).toFixed(1), cy: Y(v[1]).toFixed(1), r: 2.5 }, trailDots); } }
+      for (let k = 0; k <= Math.floor(f); k++) { const v = t.values[k]; if (v) { pts.push(`${X(v[0]).toFixed(1)},${Y(v[1]).toFixed(1)}`); el("circle", { cx: X(v[0]).toFixed(1), cy: Y(v[1]).toFixed(1), r: 2.5, style: `fill:${colour}` }, trailDots); } }
       const cur = valueAt(t.values, f); if (cur) pts.push(`${X(cur[0]).toFixed(1)},${Y(cur[1]).toFixed(1)}`);
-      trail.setAttribute("points", pts.join(" "));
-    } else trail.setAttribute("points", "");
+      el("polyline", { points: pts.join(" "), class: "trail", fill: "none", "data-id": t.id, style: `stroke:${colour}` }, trail);
+    }
     range.value = String(i);
     range.setAttribute("aria-valuetext", data.periods[i]);
     out.textContent = data.periods[i];
@@ -249,6 +370,7 @@ export function mountBubble(root, data, opts = {}) {
   return {
     destroy() { pause(); ro.disconnect(); },
     setPeriod, play, pause,
+    get highlight() { return { hl: hl.slice(), groups: [...groupsOn] }; },
     get playing() { return playing; },
     get period() { return Math.round(f); },
     reducedMotion: reduce,

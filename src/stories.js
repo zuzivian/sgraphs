@@ -33,7 +33,8 @@ export const STORIES = [
         ? `Bubble area is the count of 4-room resale transactions in HDB's resale-flat-prices tables: by registration date from March 2012, by approval date before that.${d.size.mixed?.length ? ` ${list(d.size.mixed)} mix${d.size.mixed.length > 1 ? "" : "es"} the two.` : ""} A dashed ring means no count for that town and quarter.`
         : "All bubbles are the same size: transaction counts for every quarter weren't available to this build.",
       "Prices are for resale applications; rents are for approved renting-out-of-flat applications. Neither is adjusted for inflation.",
-    ],
+      d?.groups ? "Colour is the town's URA planning region (Master Plan 2019). Two HDB towns aren't single planning areas and are mapped by hand: Kallang/Whampoa (Kallang planning area, Central) and Central Area (several Central planning areas)." : "",
+    ].filter(Boolean),
     sources: [
       { id: "d_b51323a474ba789fb4cc3db58a3116d4", name: "Median Resale Prices for Registered Applications by Town and Flat Type", agency: "Housing & Development Board" },
       { id: "d_23000a00c52996c55106084ed0339566", name: "Median Rent by Town and Flat Type", agency: "Housing & Development Board" },
