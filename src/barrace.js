@@ -1,0 +1,154 @@
+// Animated bar race, vanilla SVG. Two views of the same monthly numbers:
+//  - "arrivals": visitors in the month, top N countries;
+//  - "recovery": the month as % of the same month in 2019 (removes seasonality), larger markets only.
+// Bars share one colour: identity is the direct label on every bar, never colour.
+import { mountTimeline } from "./timeline.js";
+import { niceTicks, formatNumber } from "./parse.js";
+import { recoveryAt } from "./storydata.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthOf = (label) => MONTHS.indexOf(String(label).slice(0, 3));
+
+/** Rank entities at period i by value (desc), nulls dropped. Pure; exported for tests. */
+export function rankAt(entities, valueOf, i, n) {
+  return entities.map((e) => ({ e, v: valueOf(e, i) })).filter((r) => r.v != null).sort((a, b) => b.v - a.v || a.e.label.localeCompare(b.e.label)).slice(0, n);
+}
+
+export function mountBarRace(root, data, opts = {}) {
+  const views = {
+    arrivals: { label: "Visitors", from: 0, valueOf: (e, i) => e.values[i], entities: data.entities, top: 12, fmt: (v) => formatNumber(Math.round(v), "compact"), axis: `${data.value.label} (${data.value.unit})` },
+    recovery: {
+      label: "% of 2019", from: Math.max(0, data.periods.findIndex((p) => /2019$/.test(p))),
+      valueOf: (e, i) => recoveryAt(e, i, monthOf(data.periods[i])),
+      entities: data.entities.filter((e) => e.base2019.every((v) => v != null) && e.base2019.reduce((a, b) => a + b, 0) >= (data.facts?.minBase ?? 0)),
+      top: 30, fmt: (v) => `${Math.round(v)}%`, axis: `${data.recovery.label} · 100% = back to 2019`, ref: 100, cap: 200,
+    },
+  };
+  let mode = opts.mode || "arrivals", tl = null, W = 0, built = null, ro = null, tlMounted = false;
+  const wrap = document.createElement("div");
+  root.innerHTML = "";
+  root.appendChild(wrap);
+  const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
+  const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this month</summary><div class="race-table"></div>`; root.appendChild(table);
+
+  function mount(keepLabel) {
+    tl?.destroy(); ro?.disconnect();
+    const V = views[mode];
+    const labels = data.periods.slice(V.from);
+    let start = keepLabel ? labels.indexOf(keepLabel) : -1;
+    if (start < 0) start = 0;
+    tl = mountTimeline(wrap, {
+      labels, start, msPerPeriod: opts.msPerPeriod ?? 140, autoplay: opts.autoplay !== false && !tlMounted,
+      describe: `${opts.describe || "Bar race"} (${V.label} view)`,
+      extraControls: `<span class="seg" role="radiogroup" aria-label="Measure">${Object.entries(views).map(([k, v]) => `<label><input type="radio" name="race-mode-${opts.id || "r"}" value="${k}"${k === mode ? " checked" : ""}><span>${esc(v.label)}</span></label>`).join("")}</span>`,
+    });
+    wrap.querySelectorAll("input[type=radio]").forEach((r) => r.addEventListener("change", () => {
+      const at = labels[tl.period]; mode = r.value;
+      mount(data.periods.indexOf(at) >= views[mode].from ? at : null);
+      wrap.querySelector(`input[value="${mode}"]`)?.focus();
+    }));
+    W = 0; built = null; tlMounted = true;
+    tl.onDraw((f) => draw(f + V.from));
+    ro = new ResizeObserver(() => { if (Math.round(tl.plot.clientWidth) !== W) { W = 0; tl.redraw(); } });
+    ro.observe(tl.plot);
+  }
+
+  function build(V) {
+    W = Math.round(tl.plot.clientWidth) || 600;
+    const narrow = W < 560, rowH = narrow ? 24 : 28, n = Math.min(V.top, V.entities.length);
+    const M = { t: 26, r: narrow ? 52 : 64, b: 40, l: narrow ? 112 : 150 };
+    const H = M.t + n * rowH + M.b, iw = W - M.l - M.r;
+    // Fixed domain over every period in this view, so a bar's length always means the same number.
+    let max = 0;
+    for (let i = V.from; i < data.periods.length; i++) for (const r of rankAt(V.entities, V.valueOf, i, n)) max = Math.max(max, Math.min(V.cap ?? Infinity, r.v));
+    if (V.ref) max = Math.max(max, V.ref * 1.1);
+    const ticks = niceTicks(0, max, narrow ? 4 : 6), x1 = ticks.at(-1);
+    const X = (v) => M.l + (Math.min(v, x1) / x1) * iw;
+    tl.plot.innerHTML = "";
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "chart race-svg", role: "img", "aria-label": opts.describe || "" }, tl.plot);
+    const bg = el("text", { x: M.l + iw - 4, y: M.t + n * rowH - 10, "text-anchor": "end", class: "bg-period" }, svg);
+    const g = el("g", { class: "grid" }, svg);
+    for (const t of ticks) { el("line", { x1: X(t), x2: X(t), y1: M.t - 6, y2: M.t + n * rowH }, g); el("text", { x: X(t), y: M.t + n * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = V.ref ? `${t}%` : formatNumber(t, "compact"); }
+    el("text", { x: M.l + iw / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = V.axis;
+    if (V.ref) { el("line", { x1: X(V.ref), x2: X(V.ref), y1: M.t - 10, y2: M.t + n * rowH, class: "ref-line" }, svg); el("text", { x: X(V.ref) + 4, y: M.t - 12, class: "guide-label" }, svg).textContent = "2019 level"; }
+    const total = el("text", { x: M.l, y: 14, class: "race-total" }, svg);
+    const bars = new Map();
+    const layer = el("g", {}, svg);
+    for (const e of V.entities) {
+      const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden" }, layer);
+      const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar" }, gg);
+      const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); name.textContent = e.label;
+      const val = el("text", { dy: "0.32em", class: "race-val" }, gg);
+      const over = el("text", { dy: "0.32em", class: "race-over", "text-anchor": "end" }, gg);
+      gg.addEventListener("pointerenter", () => { hover = e; tl.redraw(); });
+      gg.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; tl.redraw(); });
+      bars.set(e.id, { gg, r, name, val, over, e, y: null });
+    }
+    return { V, n, rowH, M, X, x1, bars, bg, total };
+  }
+  let hover = null, tableAt = -1;
+  function draw(f) {
+    const V = views[mode];
+    if (!W || !built || built.V !== V) built = build(V);
+    const { n, rowH, M, X, x1, bars, bg, total } = built;
+    const i = Math.floor(f), j = Math.min(i + 1, data.periods.length - 1), t = f - i;
+    const ri = rankAt(V.entities, V.valueOf, i, n), rj = rankAt(V.entities, V.valueOf, j, n);
+    const pos = (list) => new Map(list.map((r, k) => [r.e.id, k]));
+    const pi = pos(ri), pj = pos(rj);
+    bg.textContent = data.periods[Math.round(f)];
+    const ti = data.total?.values[Math.round(f)];
+    if (ti != null) {
+      const b = data.total.base2019?.[monthOf(data.periods[Math.round(f)])];
+      total.textContent = `All visitors: ${formatNumber(ti, "compact")}${b ? ` · ${Math.round((ti / b) * 100)}% of ${data.periods[Math.round(f)].slice(0, 3)} 2019` : ""}`;
+    } else total.textContent = "";
+    for (const { gg, r, name, val, over, e } of bars.values()) {
+      const a = pi.get(e.id), b = pj.get(e.id);
+      if (a == null && b == null) { gg.setAttribute("visibility", "hidden"); continue; }
+      const va = V.valueOf(e, i), vb = V.valueOf(e, j);
+      const v = va != null && vb != null ? va + (vb - va) * t : (t < 0.5 ? va : vb) ?? va ?? vb;
+      const rank = (a ?? n) + ((b ?? n) - (a ?? n)) * t;
+      const y = M.t + rank * rowH;
+      if (y > M.t + (n - 0.5) * rowH) { gg.setAttribute("visibility", "hidden"); continue; }
+      gg.setAttribute("visibility", "visible");
+      gg.setAttribute("opacity", String(a == null || b == null ? Math.max(0.15, 1 - Math.abs((a == null ? 1 - t : t))) : 1));
+      const w = Math.max(1, X(v) - M.l);
+      r.setAttribute("y", y + 4); r.setAttribute("width", w.toFixed(1));
+      r.classList.toggle("active", hover === e);
+      name.setAttribute("y", y + rowH / 2);
+      val.setAttribute("x", (M.l + w + 6).toFixed(1)); val.setAttribute("y", y + rowH / 2); val.textContent = V.fmt(v);
+      over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (M.l + w - 4).toFixed(1)); over.setAttribute("y", y + rowH / 2);
+    }
+    if (hover) showTip(hover, Math.round(f));
+    renderTable(Math.round(f));
+  }
+  function showTip(e, i) {
+    const b = built.bars.get(e.id);
+    if (!b || b.gg.getAttribute("visibility") === "hidden") { tip.style.display = "none"; return; }
+    const raw = e.values[i], rec = recoveryAt(e, i, monthOf(data.periods[i]));
+    tip.innerHTML = `<strong>${esc(e.label)}</strong> · ${esc(data.periods[i])}<div>Visitors: <b>${raw == null ? "no figure" : formatNumber(raw)}</b></div>${rec != null ? `<div>vs same month 2019: <b>${Math.round(rec)}%</b></div>` : ""}`;
+    tip.style.display = "block";
+    const bb = b.r.getBoundingClientRect(), rb = root.getBoundingClientRect();
+    tip.style.left = `${Math.min(rb.width - tip.offsetWidth - 4, Math.max(4, bb.right - rb.left + 8))}px`;
+    tip.style.top = `${Math.max(4, bb.top - rb.top - 6)}px`;
+  }
+  function renderTable(i) {
+    const key = `${mode}:${i}`;
+    if (key === tableAt) return;
+    tableAt = key;
+    const V = views[mode];
+    const rows = rankAt(V.entities, V.valueOf, i, 999);
+    table.querySelector(".race-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Country of residence</th><th scope="col">Visitors</th><th scope="col">% of same month 2019</th></tr></thead><tbody>${rows.map(({ e }) => { const rec = recoveryAt(e, i, monthOf(data.periods[i])); return `<tr><th scope="row">${esc(e.label)}</th><td>${e.values[i] == null ? "–" : formatNumber(e.values[i])}</td><td>${rec == null ? "–" : `${Math.round(rec)}%`}</td></tr>`; }).join("")}</tbody></table></div>`;
+  }
+  mount(null);
+  return {
+    destroy() { tl?.destroy(); ro?.disconnect(); },
+    get timeline() { return tl; },
+    get mode() { return mode; },
+    get playing() { return tl.playing; },
+    get period() { return tl.period; },
+    reducedMotion: tl.reducedMotion,
+  };
+}

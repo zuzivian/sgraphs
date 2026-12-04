@@ -7,13 +7,18 @@
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 //   SKIP_STORIES=1            skip pre-building dist/stories/*.json
-import { rmSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
+import { rmSync, mkdirSync, cpSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { CONFIG as APP } from "../src/config.js";
-import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable } from "../src/parse.js";
+import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable, formatPeriod } from "../src/parse.js";
 import { UPSTREAM } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle } from "../src/storydata.js";
+import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
+import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
+import { get, fetchTable } from "./net.mjs";
 import { STORIES } from "../src/stories.js";
 
 const out = new URL("../dist/", import.meta.url);
@@ -24,28 +29,6 @@ cpSync(new URL("../src/", import.meta.url), new URL("src/", out), { recursive: t
 console.log("copied site -> dist/");
 
 if (process.env.SKIP_SNAPSHOT) { console.log("SKIP_SNAPSHOT set; no network steps"); process.exit(0); }
-
-const INTERVAL_MS = 2200; // stays under the unauthenticated limit (resets every 10 s)
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let last = 0;
-async function get(url) {
-  for (let i = 0; i < 6; i++) {
-    const wait = last + INTERVAL_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    last = Date.now();
-    let res;
-    try { res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30000) }); }
-    catch (e) { if (i < 5) { await sleep(5000); continue; } throw e; }
-    if (res.status === 429 || res.status >= 500) {
-      const ra = Number(res.headers.get("Retry-After"));
-      await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(60, ra) * 1000 : 11000 * (i + 1));
-      continue;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-    return res.json();
-  }
-  throw new Error(`gave up on ${url}`);
-}
 
 // ---------- 1. catalogue snapshot ----------
 const maxMinutes = process.env.SNAPSHOT_MAX_MINUTES ? Number(process.env.SNAPSHOT_MAX_MINUTES) : 40;
@@ -121,19 +104,8 @@ if (!process.env.SKIP_SMOKE) {
 const CARD_MAX_ROWS = 50000;
 const rowsCache = new Map(); // id -> promise; featured cards and stories share full-table fetches
 function fetchAllRows(id) {
-  if (!rowsCache.has(id)) rowsCache.set(id, fetchAllRowsNow(id));
+  if (!rowsCache.has(id)) rowsCache.set(id, fetchTable(id, { max: CARD_MAX_ROWS }));
   return rowsCache.get(id);
-}
-async function fetchAllRowsNow(id) {
-  const records = []; let fields = [], total = 0;
-  for (let offset = 0; offset < CARD_MAX_ROWS; offset += 2500) {
-    const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=2500&offset=${offset}`));
-    if (!fields.length) fields = page.fields;
-    total = page.total;
-    records.push(...page.records);
-    if (page.records.length < 2500 || records.length >= total) break;
-  }
-  return { records, fields, total };
 }
 if (!process.env.SKIP_FEATURED) {
   console.log("\n--- featured cards ---");
@@ -182,26 +154,151 @@ if (!process.env.SKIP_FEATURED) {
 }
 
 // ---------- 4. stories: pre-built so story pages make no API calls ----------
+/**
+ * 4-room resale transactions per town per quarter, 2008 onwards, for HDB-towns bubble size.
+ * 2008-2016 come from the committed frozen file (0 requests). If that file is missing, the
+ * historical tables are counted once here (~360 requests) and printed to the log between
+ * FROZEN-RESALE markers (gzip + base64, then sha256 of the JSON) for committing.
+ * 2017+ are counted live from the current resale table (~90 requests). Returns null (=> the
+ * story keeps constant-size bubbles) unless 2008-2016 are complete.
+ */
+const formatQ = (t) => formatPeriod(t, "quarter");
+async function resaleCounts(log) {
+  let frozenJson = null;
+  if (existsSync(FROZEN_FILE)) {
+    frozenJson = JSON.parse(readFileSync(FROZEN_FILE, "utf8"));
+    log(`resale counts 2008-2016: committed frozen file (fetched ${frozenJson.fetchedAt}), 0 requests`);
+  } else if (!datasets.length) {
+    log("resale counts 2008-2016: frozen file missing and no catalogue snapshot to find the tables; bubbles stay constant-size");
+    return null;
+  } else {
+    log("resale counts 2008-2016: frozen file missing; counting the historical tables once (~16 min)");
+    try {
+      frozenJson = await freezeResaleHistory({ datasets, fetchTable, log });
+    } catch (e) { log(`resale counts 2008-2016 FAILED: ${e.message}; bubbles stay constant-size`); return null; }
+    const raw = JSON.stringify(frozenJson) + "\n";
+    const b64 = gzipSync(Buffer.from(raw)).toString("base64");
+    console.log("--- FROZEN-RESALE-BEGIN ---");
+    for (let i = 0; i < b64.length; i += 76) console.log(b64.slice(i, i + 76));
+    console.log("--- FROZEN-RESALE-END ---");
+    console.log(`frozen-resale sha256 (of the decoded JSON file, ${raw.length} bytes): ${createHash("sha256").update(raw).digest("hex")}`);
+    console.log("To commit: decode with `base64 -d | gunzip > data/frozen/resale-counts-2008-2016.json`.");
+  }
+  const frozen = frozenFromJson(frozenJson);
+  const c = frozenComplete(frozen.months);
+  if (!c.ok) { log(`resale counts 2008-2016: frozen months incomplete (${c.missing.length} missing, e.g. ${c.missing.slice(0, 3).join(", ")}); bubbles stay constant-size`); return null; }
+  // Live table: confirm the id from the catalogue when we have one.
+  let liveId = LIVE.id;
+  if (datasets.length) {
+    const byTitle = datasets.filter((d) => LIVE.title.test(String(d.name).toLowerCase().replace(/[^a-z0-9]+/g, " ")));
+    if (byTitle.length === 1) liveId = byTitle[0].id;
+    log(`resale counts 2017+: ${liveId}${byTitle.length === 1 ? ` "${byTitle[0].name}"` : ` (title matched ${byTitle.length} datasets; using the known id)`}`);
+  }
+  const live = countByMonth(await fetchTable(liveId));
+  const months = new Map(frozen.months), monthSource = new Map(frozen.monthSource);
+  let skipped = 0;
+  for (const [mk, row] of live.months) {
+    if (mk < "2017-01") { skipped++; continue; }
+    months.set(mk, row); monthSource.set(mk, liveId);
+  }
+  const liveKeys = [...live.months.keys()].sort();
+  log(`resale counts 2017+: ${live.rows} rows, months ${liveKeys[0]}..${liveKeys.at(-1)}${skipped ? `, ${skipped} months before 2017 ignored (frozen file wins)` : ""}`);
+  const basis = new Map([...frozenJson.sources.map((x) => [x.id, x.basis]), [liveId, "registration"]]);
+  const { quarters, flags } = toQuarters(new Map([...months].sort()), monthSource, (id) => basis.get(id) || "?");
+  for (const f of flags) log(`resale counts ${f.quarter}: ${f.flag.toUpperCase()} (${f.detail})`);
+  const sources = [...frozenJson.sources.map((x) => ({ id: x.id, name: x.name })), { id: liveId, name: datasets.find((d) => d.id === liveId)?.name || "Resale flat prices based on registration date from Jan-2017 onwards" }]
+    .map((x) => ({ ...x, agency: "Housing & Development Board", role: "transaction counts (bubble size)" }));
+  return { quarters, flags, sources };
+}
+
 if (!process.env.SKIP_STORIES) {
   console.log("\n--- stories ---");
   const builders = {
-    "hdb-towns": async () => {
+    "hdb-towns": async (log) => {
       const [resaleId, rentId] = STORIES.find((s) => s.slug === "hdb-towns").sources.map((x) => x.id);
-      return buildHdbTowns(await fetchAllRows(resaleId), await fetchAllRows(rentId), { from: 2008 });
+      const resale = await fetchAllRows(resaleId), rent = await fetchAllRows(rentId);
+      const rc = process.env.SKIP_RESALE_COUNTS ? null : await resaleCounts(log).catch((e) => { log(`resale counts FAILED: ${e.message}; bubbles stay constant-size`); return null; });
+      const story = buildHdbTowns(resale, rent, { from: 2008, counts: rc?.quarters || null });
+      if (rc && !story.stats.sized) log(`bubble size: constant, because counts are missing for ${story.periods.filter((p) => ![...rc.quarters.keys()].some((t) => formatQ(t) === p)).join(", ")}`);
+      if (story.stats.sized) {
+        story.sources = rc.sources;
+        const mixed = rc.flags.filter((f) => f.flag === "mixed" && story.periods.includes(f.quarter)).map((f) => f.quarter);
+        if (mixed.length) story.size.mixed = mixed;
+      }
+      log(`bubble size: ${story.stats.sized ? `4-room transactions per quarter (max ${story.size.max})` : "constant"}`);
+      for (const d of story.stats.dropped) log(`dropped ${d.town}: ${d.reason}`);
+      for (const m of story.stats.merged) log(`merged spellings for ${m.town}: ${m.spellings.join(" | ")}`);
+      const gappy = story.entities.filter((e) => e.gaps).map((e) => `${e.label}(${e.gaps})`);
+      if (gappy.length) log(`gaps (quarters with no figure, left blank): ${gappy.join(", ")}`);
+      return story;
+    },
+    "visitors-recovery": async (log) => {
+      const id = "d_d51bb6d1c330bf86d65de412a1daf86a";
+      const meta = datasets.find((d) => d.id === id);
+      log(`source: ${id} "${meta?.name || "(not in catalogue snapshot)"}"`);
+      const story = buildVisitors(await fetchAllRows(id), { from: 2008 });
+      story.sources = [{ id, name: meta?.name || "Visitor arrivals by place of residence", agency: meta?.agency || "" }];
+      const by = (k) => story.stats.classes.filter((c) => c.kind === k).map((c) => c.label);
+      log(`series: ${story.stats.classes.length} = ${by("total").length} total, ${by("region").length} regions, ${by("remainder").length} remainders, ${by("country").length} countries`);
+      log(`  total: ${by("total").join(" | ")}`);
+      log(`  regions (not ranked): ${by("region").join(" | ")}`);
+      log(`  remainders (not ranked): ${by("remainder").join(" | ")}`);
+      log(`  countries (ranked): ${by("country").join(" | ")}`);
+      log(`regions vs total in 2019: max gap ${story.stats.regionGap == null ? "n/a (no regions)" : `${(story.stats.regionGap * 100).toFixed(2)}%`}`);
+      return story;
+    },
+    ageing: async (log) => {
+      // Residents by 5-year age band AND sex. Try every catalogue table whose title says so, best
+      // match first; the first one that yields male and female bands for every age wins.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const rank = (d) => [/age group ethnic group (and|&) sex.*end june/, /age group (and|&) sex/, /age group.*sex/, /./].findIndex((re) => re.test(t(d)));
+      const cands = datasets.filter((d) => !d.deprecated && /resident/.test(t(d)) && /\bage\b/.test(t(d)) && /\bsex\b/.test(t(d)))
+        .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length).slice(0, 6);
+      if (!cands.length) throw new Error("no resident age/sex table in the catalogue snapshot");
+      log(`candidates: ${cands.map((d) => `${d.id} "${d.name}"`).join(" | ")}`);
+      let last = null;
+      for (const d of cands) {
+        const rows = await fetchAllRows(d.id);
+        try {
+          const story = buildPyramid(rows);
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+          log(`source: ${d.id} "${d.name}"`);
+          log(`sections: ${story.stats.sections.join(" | ") || "(none: labels carry sex)"}`);
+          log(`series used: ${story.stats.seriesUsed}${story.stats.duplicates.length ? `, duplicates ignored: ${story.stats.duplicates.join(" | ")}` : ""}`);
+          if (story.stats.skippedYears.length) log(`years skipped (a band missing): ${story.stats.skippedYears.join(", ")}`);
+          return story;
+        } catch (e) {
+          last = e;
+          const labels = rows.records.map((r) => r.DataSeries ?? Object.values(r).find((v) => typeof v === "string" && /[a-z]/i.test(v))).filter(Boolean);
+          log(`tried ${d.id} "${d.name}": ${e.message}`);
+          log(`  its ${labels.length} rows, in order: ${labels.join(" | ")}`);
+        }
+      }
+      throw last;
+    },
+    climate: async (log) => {
+      const t = findByTitle(datasets, [/^surface air temperature monthly mean$/, /surface air temperature.*monthly mean/], { near: /temperature/ });
+      const r = findByTitle(datasets, [/^rainfall monthly total$/, /rainfall.*monthly total/], { near: /rainfall/ });
+      log(`sources: ${t.id} "${t.name}" + ${r.id} "${r.name}"`);
+      const story = buildClimate(await fetchAllRows(t.id), await fetchAllRows(r.id));
+      story.sources = [t, r];
+      log(`series: temp="${story.stats.series.temp}" rain="${story.stats.series.rain}" baseline 1991-2020 complete=${story.stats.baselineComplete}`);
+      return story;
     },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });
   for (const [slug, make] of Object.entries(builders)) {
+    const lines = [];
+    const log = (l) => lines.push(l);
     try {
-      const story = await make();
+      const story = await make(log);
       const st = story.stats;
       writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
-      console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities} rowsUsed=${JSON.stringify(st.rowsUsed)}`);
-      for (const d of st.dropped) console.log(`     dropped ${d.town}: ${d.reason}`);
-      const gappy = story.entities.filter((e) => e.gaps).map((e) => `${e.label}(${e.gaps})`);
-      if (gappy.length) console.log(`     gaps (quarters with no figure, left blank): ${gappy.join(", ")}`);
+      console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities}${st.townsSeen ? ` of ${st.townsSeen} seen` : ""}${st.rowsUsed ? ` rowsUsed=${JSON.stringify(st.rowsUsed)}` : ""}`);
+      for (const l of lines) console.log(`     ${l}`);
       if (story.facts) console.log(`     facts: ${JSON.stringify(story.facts)}`);
     } catch (e) {
+      for (const l of lines) console.log(`     ${l}`);
       console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
     }
   }

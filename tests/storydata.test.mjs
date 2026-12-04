@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildHdbTowns, indexTownQuarter, grossYield, hdbFacts } from "../src/storydata.js";
+import { buildHdbTowns, indexTownQuarter, grossYield, hdbFacts, townKey } from "../src/storydata.js";
 
 // Shaped like the live HDB tables (quarter | town | flat_type | price/median_rent), with "-"/"na"
 // gaps, era-specific town spellings and both "4-ROOM" and "4-RM".
@@ -25,7 +25,7 @@ test("indexTownQuarter keeps one flat type, skips blanks, normalises town names"
   const { resale } = tables();
   const { index, used } = indexTownQuarter(resale, { value: /price/i });
   const q = index.get(Date.UTC(2010, 9, 1));
-  assert.deepEqual([...q.keys()].sort(), ["ANG MO KIO", "BEDOK", "PUNGGOL", "SENGKANG"]);
+  assert.deepEqual([...q.keys()].sort(), ["ANGMOKIO", "BEDOK", "PUNGGOL", "SENGKANG"]);
   assert.equal(used, 20 * 4 - 12, "3-ROOM rows ignored; 12 PUNGGOL blanks skipped");
 });
 test("buildHdbTowns joins price and rent by town and quarter, from 2008, no interpolation", () => {
@@ -62,8 +62,10 @@ test("grossYield and facts are computed from the drawn values", () => {
     { label: "B", values: [[300000, 1500], [360000, 1800]] },
     { label: "C", values: [null, [440000, 2100]] },
   ]);
-  assert.deepEqual(f.medianPrice, [350000, 440000]);
-  assert.equal(Math.round(f.priceChangePct), 26);
+  // Change is measured over the towns drawn at BOTH ends (A and B), not different town mixes.
+  assert.deepEqual(f.medianPrice, [350000, 430000]);
+  assert.equal(Math.round(f.priceChangePct), 23);
+  assert.equal(f.townsBoth, 2);
   assert.equal(f.townsFrom, 2); assert.equal(f.townsTo, 3);
   assert.equal(f.yieldRange.low.label, "A"); assert.equal(f.yieldRange.high.label, "B");
 });
@@ -78,4 +80,53 @@ test("bubble helpers: tween between periods, null when either end is missing; lo
   assert.equal(valueAt([null, [10, 20]], 0.5), null);
   assert.equal(valueAt([[1, 1], null], 0.5), null);
   assert.deepEqual(logTicks(150000, 1100000), [200000, 500000, 1000000]);
+});
+
+test("townKey joins HDB's spellings across tables and eras", () => {
+  assert.equal(townKey("KALLANG/WHAMPOA"), townKey("Kallang / Whampoa"));
+  assert.equal(townKey("KALLANG WHAMPOA"), "KALLANGWHAMPOA");
+  assert.equal(townKey("CENTRAL AREA"), townKey("Central"));
+  assert.notEqual(townKey("JURONG EAST"), townKey("JURONG WEST"));
+});
+test("every town is drawn or reported with a reason; sparse towns are footnoted, not flickered", () => {
+  const q = (y, k) => `${y}-Q${k}`;
+  const resale = [], rent = [];
+  for (let y = 2008; y <= 2012; y++) for (let k = 1; k <= 4; k++) {
+    const i = (y - 2008) * 4 + k;
+    resale.push({ quarter: q(y, k), town: "KALLANG/WHAMPOA", flat_type: "4-ROOM", price: String(400000 + i * 1000) });
+    rent.push({ quarter: q(y, k), town: "KALLANG / WHAMPOA", flat_type: "4-RM", median_rent: String(2000 + i * 10) });
+    resale.push({ quarter: q(y, k), town: "CENTRAL AREA", flat_type: "4-ROOM", price: i % 4 === 0 ? "500000" : "-" });
+    rent.push({ quarter: q(y, k), town: "CENTRAL", flat_type: "4-RM", median_rent: i % 4 === 0 ? "2600" : "na" });
+    resale.push({ quarter: q(y, k), town: "BEDOK", flat_type: "4-ROOM", price: "380000" });
+    rent.push({ quarter: q(y, k), town: "BEDOK", flat_type: "4-RM", median_rent: "1800" });
+    resale.push({ quarter: q(y, k), town: "BUKIT TIMAH", flat_type: "4-ROOM", price: "-" });
+    resale.push({ quarter: q(y, k), town: "BUKIT TIMAH", flat_type: "5-ROOM", price: "900000" });
+    rent.push({ quarter: q(y, k), town: "BUKIT TIMAH", flat_type: "4-RM", median_rent: "3000" });
+    resale.push({ quarter: q(y, k), town: "TENGAH", flat_type: "4-ROOM", price: "600000" });
+  }
+  const s = buildHdbTowns({ records: resale, fields: ["quarter", "town", "flat_type", "price"] }, { records: rent, fields: ["quarter", "town", "flat_type", "median_rent"] }, { from: 2008, minQuarters: 4 });
+  assert.deepEqual(s.entities.map((e) => e.label), ["Bedok", "Kallang/Whampoa"], "Kallang/Whampoa joined despite different spacing");
+  assert.equal(s.stats.townsSeen, 5);
+  assert.deepEqual(s.stats.dropped.map((d) => [d.town, d.reason]), [
+    ["Bukit Timah", "no 4-room resale price in any quarter"],
+    ["Central Area", "both figures in only 5 of 20 quarters (under 50%)"],
+    ["Tengah", "not in the rent table"],
+  ]);
+  assert.match(s.footnotes[0], /^Central Area is left out/);
+  assert.ok(s.stats.merged.some((m) => m.town === "Kallang/Whampoa"));
+});
+test("bubble size uses transaction counts only when every quarter has them", () => {
+  const { resale, rent } = tables();
+  const quarters = [];
+  for (let y = 2008; y <= 2010; y++) for (let k = 0; k < 4; k++) quarters.push(Date.UTC(y, k * 3, 1));
+  const full = new Map(quarters.map((t, i) => [t, new Map([["ANGMOKIO", 100 + i], ["BEDOK", 50]])]));
+  const s = buildHdbTowns(resale, rent, { from: 2008, minQuarters: 4, counts: full });
+  assert.equal(s.size.constant, false);
+  assert.equal(s.entities[0].values[0][2], 100);
+  assert.equal(s.entities.find((e) => e.label === "Punggol").values.find(Boolean)[2], null, "no count -> null, never 0");
+  assert.equal(s.size.max, 111);
+  const holey = new Map(full); holey.delete(quarters[5]);
+  const c = buildHdbTowns(resale, rent, { from: 2008, minQuarters: 4, counts: holey });
+  assert.equal(c.size.constant, true, "one missing quarter -> constant size for the whole story");
+  assert.equal(c.entities[0].values[0].length, 2);
 });

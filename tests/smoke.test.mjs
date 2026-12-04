@@ -310,19 +310,18 @@ test("stacked-measure tables chart one measure, switchable via a Measure select"
 });
 
 // ---- stories ----
-const storyJSON = async () => {
-  const { hdbTownTables } = await import("./fixtures/hdb-towns-tables.mjs");
-  const { buildHdbTowns } = await import("../src/storydata.js");
-  const t = hdbTownTables();
-  return JSON.stringify({ ...buildHdbTowns(t.resale, t.rent), builtAt: "2026-12-04T00:00:00Z" });
-};
-async function storyPage({ reducedMotion = "no-preference", width = 1280 } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion });
+const STORY = (await import("./fixtures/stories-json.mjs")).storyFixtures();
+const storyJSON = async () => STORY["hdb-towns"];
+async function storyPage({ reducedMotion = "no-preference", width = 1280, only = null } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion, deviceScaleFactor: process.env.SCREENSHOTS ? 2 : 1 });
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", (e) => errors.push(e.message));
-  const body = await storyJSON();
   let api = 0;
-  await p.route("**/stories/hdb-towns.json", (r) => r.fulfill({ contentType: "application/json", body }));
+  await p.route("**/stories/*.json", (r) => {
+    const slug = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, "");
+    const body = (!only || only.includes(slug)) && STORY[slug];
+    return body ? r.fulfill({ contentType: "application/json", body }) : r.fulfill({ status: 404, body: "" });
+  });
   await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
   await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: '{"cards":{}}' }));
   // Count dataset row/metadata requests only; the app-wide catalogue load is separate (and only
@@ -331,15 +330,19 @@ async function storyPage({ reducedMotion = "no-preference", width = 1280 } = {})
   return { p, ctx, errors, api: () => api };
 }
 const periodIdx = (p) => p.locator(".bubble-controls input[type=range]").inputValue().then(Number);
+const storyShot = async (p, name) => { if (process.env.SCREENSHOTS) await p.screenshot({ path: `${process.env.SCREENSHOTS}/${name}.png`, fullPage: true }); };
 
 test("story: renders from static JSON, autoplays, pauses, narrative is computed", async () => {
   const { p, ctx, errors, api } = await storyPage();
   await p.goto(BASE + "#/story/hdb-towns");
   await p.locator(".bubble").first().waitFor({ timeout: 15000 });
   assert.equal(await p.locator(".bubble").count(), 23);
-  assert.match(await p.locator("#story-narrative").textContent(), /typical \(median\) price went from S\$[\d,]+ in 2008 Q1 to S\$[\d,]+ in 2026 Q2 \(up \d+%\)/);
+  assert.match(await p.locator("#story-narrative").textContent(), /Across the \d+ towns shown in both 2008 Q1 and 2026 Q2, the middle town's median price went from S\$[\d,]+ to S\$[\d,]+ \(up \d+%\).*not a like-for-like price change/);
+  assert.match(await p.locator("#story-narrative").textContent(), /Bubble area is how many 4-room flats/);
   assert.match(await p.locator("#story-notice").textContent(), /does not mean one causes the other/);
   assert.equal(await p.locator(".guide").count(), 3);
+  assert.equal(await p.locator(".size-legend .legend-bubble").count(), 3, "size legend drawn");
+  assert.match(await p.locator(".size-legend").textContent(), /4-room resale transactions in the quarter/);
   assert.match(await p.locator(".axis-label").first().textContent(), /Median 4-room resale price \(S\$\)/);
   // Autoplay (motion allowed): the period advances on its own.
   await p.waitForFunction(() => Number(document.querySelector(".bubble-controls input[type=range]").value) >= 2, null, { timeout: 8000 });
@@ -380,7 +383,14 @@ test("story: keyboard (Space, arrows, Home/End) and pinned trails", async () => 
   await p.locator('.bubble[data-id="PUNGGOL"]').focus();
   await p.keyboard.press("Enter");
   await p.locator(".bubble-plot").focus();
-  assert.match(await p.locator('.bubble[data-id="PUNGGOL"]').getAttribute("aria-label"), /^Punggol, 2026 Q2: Median 4-room resale price S\$[\d,]+/);
+  assert.match(await p.locator('.bubble[data-id="PUNGGOL"]').getAttribute("aria-label"), /^Punggol, 2026 Q2: Median 4-room resale price S\$[\d,]+.*4-room resale transactions in the quarter [\d,]+ flats/);
+  // Area is proportional to the count: Punggol's count grows, so does its radius.
+  const rEnd = Number(await p.locator('.bubble[data-id="PUNGGOL"]').getAttribute("r"));
+  await p.keyboard.press("Home");
+  for (let k = 0; k < 24; k++) await p.keyboard.press("ArrowRight");
+  assert.equal(await p.locator(".period-out").textContent(), "2014 Q1");
+  assert.ok(Number(await p.locator('.bubble[data-id="PUNGGOL"]').getAttribute("r")) < rEnd, "fewer transactions -> smaller bubble");
+  await p.keyboard.press("End");
   // Log scale toggle is labelled on the axis.
   await p.getByLabel("Log x").check();
   assert.match(await p.locator(".axis-label").first().textContent(), /log scale/);
@@ -397,10 +407,10 @@ test("story: reduced motion means no autoplay and whole-period steps", async () 
   await p.getByRole("button", { name: "Play" }).click();
   // Sample positions: with reduced motion a bubble only ever sits at a period's exact value.
   const d = JSON.parse(await storyJSON());
-  const amk = d.entities.find((e) => e.id === "ANG MO KIO");
+  const amk = d.entities.find((e) => e.id === "ANGMOKIO");
   const seen = new Set();
   for (let k = 0; k < 12; k++) {
-    const cx = await p.locator('.bubble[data-id="ANG MO KIO"]').getAttribute("cx");
+    const cx = await p.locator('.bubble[data-id="ANGMOKIO"]').getAttribute("cx");
     seen.add(cx);
     await p.waitForTimeout(150);
   }
@@ -412,19 +422,107 @@ test("story: reduced motion means no autoplay and whole-period steps", async () 
   await ctx.close();
 });
 
-test("story: shelf on the home page; missing story data degrades gracefully", async () => {
+// The three timeline stories share one controller; each is checked for play/pause, keyboard,
+// reduced motion, its computed text and its own chart marks.
+const TL = [
+  { slug: "visitors-recovery", marks: ".race-row[visibility=visible]", min: 10, text: /In April 2020 arrivals fell to [\d,.]+( million)?, under 1% of April 2019's/, notice: /the first back to 50% of their 2019 level were Australia \(Mar 2022\)/, last: "Jun 2026", first: "Jan 2008" },
+  { slug: "ageing", marks: ".pyr-bar", min: 36, text: /From 1990 to 2025, the share of residents aged 65 and over went from [\d.]+% to [\d.]+%/, notice: /The widest band was/, last: "2025", first: "1990" },
+  { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
+];
+const tlIdx = (p) => p.locator(".story-controls input[type=range]").inputValue().then(Number);
+for (const s of TL) {
+  test(`story ${s.slug}: renders, autoplays, pauses; text is computed; no API calls`, async () => {
+    const { p, ctx, errors, api } = await storyPage({ only: [s.slug] });
+    await p.goto(BASE + `#/story/${s.slug}`);
+    await p.locator(s.marks).first().waitFor({ timeout: 15000 });
+    assert.ok(await p.locator(s.marks).count() >= s.min, `${s.marks} drawn`);
+    assert.match(await p.locator("#story-narrative").textContent(), s.text);
+    assert.match(await p.locator("#story-notice").textContent(), s.notice);
+    assert.ok((await p.locator("#story-caveats li").count()) >= 2);
+    assert.match(await p.locator("#story-sources").textContent(), /\(fixture\)/);
+    await p.waitForFunction(() => Number(document.querySelector(".story-controls input[type=range]").value) >= 2, null, { timeout: 8000 });
+    await p.getByRole("button", { name: "Pause" }).click();
+    const at = await tlIdx(p);
+    await p.waitForTimeout(600);
+    assert.equal(await tlIdx(p), at, "paused");
+    assert.equal(api(), 0);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+  test(`story ${s.slug}: keyboard and reduced motion`, async () => {
+    const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: [s.slug] });
+    await p.goto(BASE + `#/story/${s.slug}`);
+    await p.locator(s.marks).first().waitFor({ timeout: 15000 });
+    await p.waitForTimeout(1200);
+    assert.equal(await tlIdx(p), 0, "no autoplay with reduced motion");
+    await p.locator(".story-plot").focus();
+    await p.keyboard.press("End");
+    assert.equal(await p.locator(".period-out").textContent(), s.last);
+    await p.keyboard.press("Home");
+    assert.equal(await p.locator(".period-out").textContent(), s.first);
+    await p.keyboard.press("ArrowRight");
+    assert.equal(await tlIdx(p), 1);
+    assert.match(await p.locator("[data-live]").textContent(), /\S/);
+    await p.keyboard.press(" ");
+    await p.getByRole("button", { name: "Pause" }).waitFor();
+    await p.waitForTimeout(1700);
+    const i = await tlIdx(p);
+    assert.ok(i >= 2 && i <= 3, `reduced motion steps one period at a time (at ${i})`);
+    await p.keyboard.press(" ");
+    await p.getByRole("button", { name: "Play" }).waitFor();
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+}
+test("story visitors-recovery: % of 2019 view ranks only big markets against a 100% line", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["visitors-recovery"] });
+  await p.goto(BASE + "#/story/visitors-recovery");
+  await p.locator(".race-row").first().waitFor({ timeout: 15000 });
+  await p.getByRole("radio", { name: "% of 2019" }).check();
+  await p.locator(".ref-line").waitFor({ state: "attached" });
+  assert.equal(await p.locator(".period-out").textContent(), "Jan 2019", "view starts where 2019 comparison begins");
+  await p.locator(".story-plot").focus();
+  await p.keyboard.press("End");
+  assert.match(await p.locator(".axis-label").textContent(), /% of the same month in 2019/);
+  const names = await p.locator(".race-row[visibility=visible] .race-name").allTextContents();
+  assert.ok(names.length >= 10 && !names.some((n) => /asia|total|other/i.test(n)), names.join(","));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story: shelf shows every story with data; missing story data degrades gracefully", async () => {
   const { p, ctx, errors } = await storyPage();
   await p.goto(BASE);
-  await p.locator(".story-card .thumb-dot").first().waitFor({ timeout: 15000 });
-  assert.equal(await p.locator(".story-card").count(), 1);
-  await p.locator(".story-card a").click();
+  await p.locator(".story-card .thumb-dot, .story-card rect").first().waitFor({ timeout: 15000 });
+  await p.waitForFunction(() => document.querySelectorAll(".story-card svg").length === 4, null, { timeout: 15000 });
+  assert.equal(await p.locator(".story-card").count(), 4);
+  await p.locator('.story-card[data-slug="hdb-towns"] a').click();
   await p.waitForURL(/#\/story\/hdb-towns/);
-  await p.unroute("**/stories/hdb-towns.json");
+  await p.unroute("**/stories/*.json");
   await p.route("**/stories/*.json", (r) => r.fulfill({ status: 404, body: "" }));
   await p.goto(BASE + "#/story/nope");
   await p.getByText("No such story").waitFor();
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await storyPage({ reducedMotion: "reduce", width });
+    await p.goto(BASE);
+    await p.waitForFunction(() => document.querySelectorAll(".story-card svg").length === 4, null, { timeout: 15000 });
+    if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prB-after-home-${width}.png` });
+    await ctx.close();
+  }
+  for (const width of [1280, 390]) for (const slug of Object.keys(STORY)) {
+    const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", width, only: [slug] });
+    await p.goto(BASE + `#/story/${slug}`);
+    await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+    await p.locator(".story-plot, .bubble-plot").first().focus();
+    await p.keyboard.press("End");
+    await p.waitForTimeout(300);
+    await storyShot(p, `prB-after-story-${slug}-${width}`);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
 });
 
 test("footer carries the licence notice", async () => {

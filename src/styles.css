@@ -275,3 +275,32 @@ select:disabled, input:disabled { opacity: .55; }
 .trail { stroke: var(--accent); stroke-width: 1.5; opacity: 0.7; }
 .trail-dots circle { fill: var(--accent); opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) { .bubble { transition: none; } }
+.bubble.nocount { fill: transparent; stroke: var(--series-1); stroke-dasharray: 2 2; }
+.size-legend .legend-bubble { fill: none; stroke: var(--ink-3); stroke-width: 1; }
+.size-legend .legend-label { fill: var(--ink-2); font-size: 11px; font-weight: 600; }
+.story-footnotes { font-size: 0.85rem; color: var(--ink-2); margin: 6px 0 0; padding-left: 1.1em; }
+/* Story charts: bar race, pyramid, heatmap */
+.story-plot { position: relative; outline: none; border-radius: 10px; }
+.story-plot:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.chart .bg-period { fill: var(--ink); opacity: 0.07; font-family: var(--serif); font-weight: 700; font-size: clamp(40px, 8vw, 96px); pointer-events: none; }
+.chart .axis-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
+.chart .guide-label { fill: var(--ink-3); font-size: 11px; }
+.race-bar { fill: var(--series-1); }
+.race-bar.active { fill: var(--brand); }
+.race-name { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
+.race-val { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.race-over { fill: var(--surface); font-size: 14px; font-weight: 700; }
+.race-total { fill: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.ref-line { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.pyr-bar.sex-m { fill: var(--series-1); }
+.pyr-bar.sex-f { fill: var(--series-2); }
+.pyr-bar.active { stroke: var(--ink); stroke-width: 1.5; }
+.pyr-ghost { fill: none; stroke: var(--ink); stroke-width: 1.25; opacity: 0.55; }
+.pyramid-svg .age { fill: var(--ink-2); font-size: 11px; }
+.legend-label.sex-m, .legend-label.sex-f { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.pyramid-readout { font-size: 0.95rem; color: var(--ink-2); margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+.hm-cell.empty { fill: none; }
+.hm-current { fill: none; stroke: var(--ink); stroke-width: 1.5; pointer-events: none; }
+.thumb-dot.alt { fill: var(--series-2); }
+.src-role { color: var(--ink-3); font-size: 0.85em; }
+.story-controls .seg { display: inline-flex; }
