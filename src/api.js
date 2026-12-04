@@ -34,64 +34,92 @@ function cacheSet(key, value, { kind = "local", maxBytes = 2_000_000 } = {}) {
 }
 
 // ---------- one polite request queue ----------
-let last = 0;
-// One queue, one request at a time. "low" priority work (featured cards) always yields to
-// anything a person is waiting on (catalogue pages, dataset rows, metadata).
+// ---------- one polite, rate-limited queue ----------
+// data.gov.sg resets its unauthenticated limits every 10 s; the strictest published figure we know
+// (datastore search, no key) is 4 calls per 10 s. Instead of spacing every call 2.2 s apart, allow up
+// to CONFIG.ratePerWindow starts per CONFIG.rateWindowMs (sliding window): the first few requests of
+// a page view go out at once, and the long-run rate is no higher than before. A 429 pauses the
+// whole queue until Retry-After has passed. Requests a person is waiting on go before "low" ones.
 const pending = [];
+const starts = [];
+let pausedUntil = 0;
 let pumping = false;
-async function pump() {
-  if (pumping) return;
-  pumping = true;
-  while (pending.length) {
-    let i = pending.findIndex((t) => !t.low);
-    if (i < 0) i = 0;
-    const t = pending.splice(i, 1)[0];
-    try { t.resolve(await t.run()); } catch (e) { t.reject(e); }
-  }
-  pumping = false;
-}
+let wake = null; // resolves the pump's current nap early when new work arrives
+const nap = (ms) => new Promise((res) => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; });
 const sleep = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
 });
+function slotWait(now = Date.now()) {
+  while (starts.length && now - starts[0] >= CONFIG.rateWindowMs) starts.shift();
+  const pause = pausedUntil - now;
+  const full = starts.length >= CONFIG.ratePerWindow ? starts[0] + CONFIG.rateWindowMs - now : 0;
+  return Math.max(pause, full, 0);
+}
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    while (pending.length) {
+      for (let i = pending.length - 1; i >= 0; i--) if (pending[i].signal?.aborted) pending.splice(i, 1)[0].reject(new DOMException("Aborted", "AbortError"));
+      if (!pending.length) break;
+      const wait = slotWait();
+      if (wait > 0) { await nap(Math.min(wait, 250)); continue; } // re-check often so aborts drop quickly
+      let i = pending.findIndex((t) => !t.low);
+      if (i < 0) {
+        // Only low-priority work waiting: keep CONFIG.reservedSlots free for whatever a person
+        // does next (open a dataset, load more), so background cards never make them wait.
+        const cap = Math.max(1, CONFIG.ratePerWindow - CONFIG.reservedSlots); // always at least one slot
+        if (starts.length >= cap) { await nap(Math.max(10, Math.min(starts[0] + CONFIG.rateWindowMs - Date.now(), 250))); continue; }
+        i = 0;
+      }
+      const t = pending.splice(i, 1)[0];
+      starts.push(Date.now());
+      t.resolve();
+    }
+  } finally { pumping = false; }
+}
+/** Wait for a request slot. */
+function acquire({ signal, low = false } = {}) {
+  if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise((resolve, reject) => { pending.push({ resolve, reject, signal, low }); wake?.(); pump(); });
+}
+/** Request slots free right now in the rate window (prefetch uses this to stay out of the way). */
+export function freeSlots() { slotWait(); return Date.now() < pausedUntil ? 0 : Math.max(0, CONFIG.ratePerWindow - starts.length - pending.length); }
+/** Test hook: forget rate-limit state. */
+export function resetQueue() { starts.length = 0; pausedUntil = 0; }
 
 export class ApiError extends Error {
   constructor(message, { status, kind } = {}) { super(message); this.status = status; this.kind = kind; }
 }
 
-/** Fetch JSON through a single spaced-out queue, retrying 429/5xx with backoff. */
-export function getJSON(url, { signal, retries = 3, low = false } = {}) {
-  const run = async () => {
-    for (let attempt = 0; ; attempt++) {
-      const wait = last + CONFIG.minIntervalMs - Date.now();
-      if (wait > 0) await sleep(wait, signal);
-      last = Date.now();
-      let res;
-      try {
-        res = await fetch(url, { signal, headers: { Accept: "application/json" }, credentials: "omit" });
-      } catch (e) {
-        if (e.name === "AbortError") throw e;
-        if (attempt < 1) { await sleep(1500, signal); continue; }
-        throw new ApiError("Couldn't reach data.gov.sg. Check your connection and try again.", { kind: "network" });
-      }
-      if (res.status === 429 || res.status >= 500) {
-        if (attempt < retries) {
-          await sleep(retryAfterMs(res.headers.get("Retry-After"), attempt), signal);
-          continue;
-        }
-        throw new ApiError(
-          res.status === 429 ? "data.gov.sg is rate-limiting requests right now. Wait a few seconds and retry." : `data.gov.sg returned an error (${res.status}).`,
-          { status: res.status, kind: res.status === 429 ? "rate" : "server" }
-        );
-      }
-      if (!res.ok) throw new ApiError(`Request failed (${res.status}).`, { status: res.status, kind: "http" });
-      return res.json();
+/** Fetch JSON through the shared limiter, retrying 429/5xx with backoff. */
+export async function getJSON(url, { signal, retries = 3, low = false } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    await acquire({ signal, low });
+    let res;
+    try {
+      res = await fetch(url, { signal, headers: { Accept: "application/json" }, credentials: "omit" });
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      if (attempt < 1) { await sleep(1500, signal); continue; }
+      throw new ApiError("Couldn't reach data.gov.sg. Check your connection and try again.", { kind: "network" });
     }
-  };
-  return new Promise((resolve, reject) => {
-    pending.push({ run: () => (signal?.aborted ? Promise.reject(new DOMException("Aborted", "AbortError")) : run()), resolve, reject, low });
-    pump();
-  });
+    if (res.status === 429 || res.status >= 500) {
+      if (attempt < retries) {
+        const wait = retryAfterMs(res.headers.get("Retry-After"), attempt);
+        if (res.status === 429) pausedUntil = Math.max(pausedUntil, Date.now() + wait);
+        await sleep(wait, signal);
+        continue;
+      }
+      throw new ApiError(
+        res.status === 429 ? "data.gov.sg is rate-limiting requests right now. Wait a few seconds and retry." : `data.gov.sg returned an error (${res.status}).`,
+        { status: res.status, kind: res.status === 429 ? "rate" : "server" }
+      );
+    }
+    if (!res.ok) throw new ApiError(`Request failed (${res.status}).`, { status: res.status, kind: "http" });
+    return res.json();
+  }
 }
 
 /** Honour Retry-After (seconds or HTTP date, capped at 60 s); else back off from the 10 s window. */
@@ -176,38 +204,93 @@ const dedupe = (list) => [...new Map(list.map((d) => [d.id, d])).values()];
 
 // ---------- rows ----------
 
-/** Load up to CONFIG.maxRows rows of one dataset via datastore_search. */
-export async function loadRows(id, { signal, onProgress } = {}) {
+/**
+ * Load up to CONFIG.maxRows rows of one dataset.
+ *  1. memory / sessionStorage cache (1 h)
+ *  2. a pre-baked static file written by the build for featured datasets (./data/<id>.json)
+ *  3. datastore_search, newest rows first (sort=_id desc): the first page is handed to
+ *     onPartial() at once so the page can draw, then the remaining pages are fetched in parallel
+ *     (within the rate limiter) and the full result is returned.
+ * If the API rejects the sort, fall back to its default order and say so (window: "first").
+ */
+const inflight = new Map(); // id -> promise of an un-cancellable (prefetch) load
+export async function loadRows(id, opts = {}) {
+  // A prefetch for this dataset is already running: wait for it instead of fetching twice.
+  if (inflight.has(id)) {
+    const v = await inflight.get(id).catch(() => null);
+    if (v) return v;
+  }
+  return loadRowsNow(id, opts);
+}
+async function loadRowsNow(id, { signal, onProgress, onPartial, low = false } = {}) {
   const key = "rows:" + id;
-  const cached = cacheGet(key, { kind: "session" });
+  const cached = cacheGet(key, { kind: "session", ttl: CONFIG.rowsTtlMs });
   if (cached) return cached;
-  // Ask for the newest records first (sort=_id desc). Small tables arrive whole either way, and
-  // big ones (e.g. 246k resale transactions) then show their latest rows, not their oldest.
-  // If the API rejects the sort, fall back to its default order and say so.
+
+  try {
+    const res = await fetch(CONFIG.prebakedUrl(id), { signal });
+    if (res.ok) {
+      const v = await res.json();
+      if (Array.isArray(v.records) && Array.isArray(v.fields)) {
+        const value = { records: v.records, fields: v.fields, total: v.total, truncated: v.total > v.records.length, window: v.window || "all", prebaked: true, builtAt: v.builtAt };
+        cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
+        return value;
+      }
+    }
+  } catch (e) { if (e.name === "AbortError") throw e; }
+
   let sorted = true;
   const url = (offset) => `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}${sorted ? "&sort=" + encodeURIComponent("_id desc") : ""}`;
-  const records = [];
-  let fields = [], total = 0;
-  for (let offset = 0; offset < CONFIG.maxRows; offset += CONFIG.rowsPageSize) {
-    let page;
-    try {
-      page = parseRows(await getJSON(url(offset), { signal }));
-    } catch (e) {
-      if (e.name === "AbortError" || !sorted || offset > 0 || !(e.kind === "http" || /Data error|Unexpected/.test(e.message))) throw e;
-      sorted = false; // retry this first page unsorted
-      page = parseRows(await getJSON(url(offset), { signal }));
-    }
-    if (!fields.length) fields = page.fields;
-    total = page.total;
-    records.push(...page.records);
-    onProgress?.({ loaded: records.length, total });
-    if (page.records.length < CONFIG.rowsPageSize || records.length >= total) break;
+  let first;
+  try {
+    first = parseRows(await getJSON(url(0), { signal, low }));
+  } catch (e) {
+    if (e.name === "AbortError" || !(e.kind === "http" || /Data error|Unexpected/.test(e.message))) throw e;
+    sorted = false;
+    first = parseRows(await getJSON(url(0), { signal, low }));
   }
-  const truncated = total > records.length;
-  // "latest": the newest records by insertion order; "first": the API's default (oldest) order.
-  const value = { records, fields, total, truncated, window: truncated ? (sorted ? "latest" : "first") : "all" };
+  const total = first.total;
+  const want = Math.min(total, CONFIG.maxRows);
+  const records = first.records.slice();
+  const windowOf = (n) => (total > n ? (sorted ? "latest" : "first") : "all");
+  onProgress?.({ loaded: records.length, total });
+  if (records.length < want && first.records.length === CONFIG.rowsPageSize) {
+    onPartial?.({ records: records.slice(), fields: first.fields, total, truncated: true, window: windowOf(records.length), partial: true });
+    const offsets = [];
+    for (let o = CONFIG.rowsPageSize; o < want; o += CONFIG.rowsPageSize) offsets.push(o);
+    let loaded = records.length;
+    const pages = await Promise.all(offsets.map((o) => getJSON(url(o), { signal, low }).then((j) => {
+      const p = parseRows(j);
+      loaded += p.records.length;
+      onProgress?.({ loaded, total });
+      return p.records;
+    })));
+    for (const p of pages) records.push(...p);
+  }
+  const value = { records, fields: first.fields, total, truncated: total > records.length, window: windowOf(records.length) };
   cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
   return value;
+}
+
+/**
+ * Warm the cache for a dataset a person is about to open (hover/focus).
+ * Featured datasets: fetch the static pre-baked file (free). Others: load rows at low priority,
+ * and only when the rate window is mostly free, so a prefetch never delays a real click.
+ * A click while the prefetch runs reuses it (see loadRows).
+ */
+export function prefetchRows(id, { prebakedOnly = false } = {}) {
+  if (inflight.has(id) || mem.has("rows:" + id) || cacheGet("rows:" + id, { kind: "session", ttl: CONFIG.rowsTtlMs })) return;
+  if (!prebakedOnly && freeSlots() < 3) return;
+  const p = prebakedOnly
+    ? fetch(CONFIG.prebakedUrl(id)).then((r) => (r.ok ? r.json() : null)).then((v) => {
+        if (!v || !Array.isArray(v.records)) return null;
+        const value = { records: v.records, fields: v.fields, total: v.total, truncated: v.total > v.records.length, window: v.window || "all", prebaked: true };
+        cacheSet("rows:" + id, value, { kind: "session", maxBytes: 1_500_000 });
+        return value;
+      })
+    : loadRowsNow(id, { low: true });
+  inflight.set(id, p);
+  p.catch(() => null).finally(() => inflight.delete(id));
 }
 
 // ---------- featured cards ----------

@@ -4,6 +4,8 @@ import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, fo
 
 const NATIONAL = /^(all|total|overall|singapore|whole of singapore|national)\b/i;
 const ESTIMATE = /\b(budget|estimates?|estimated|revised|preliminary|provisional|forecast|projected)\b/i;
+const normLabel = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+const GEO_NAME = /(town|area|region|estate|district|zone|constituency|planning)/i;
 const plural = (w) => (/(s|x|ch|sh)$/.test(w) ? w + "es" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s");
 
 
@@ -34,6 +36,9 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
   const withNational = catCols.find((c) => recs.some((r) => NATIONAL.test(String(r[c] ?? "").trim())));
   if (byPrefer) spec.series = byPrefer;
   else if (spec.series && spec.series === withNational) spec.series = catCols.find((c) => c !== withNational) || spec.series;
+  // A geography column (town, area, region …) is summarised (national row or median across them)
+  // rather than sliced to one place, unless a hint asked for a place.
+  if (spec.series && GEO_NAME.test(spec.series) && spec.series !== byPrefer) spec.series = catCols.find((c) => c !== spec.series && !GEO_NAME.test(c)) || "";
   if (spec.series) {
     const counts = new Map();
     for (const r of recs) {
@@ -54,17 +59,20 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
   const perX = new Map();
   for (const r of recs) { const k = xk(r); if (k != null) perX.set(k, (perX.get(k) || 0) + 1); }
   if ([...perX.values()].some((n) => n > 1)) {
-    // Only for aggregate tables: exactly one row per (period, value) of the column, e.g. one median
-    // per town per quarter. Raw transaction rows are left to the spec's own aggregation.
+    // Only for aggregate tables: (about) one row per (period, value) of the column, e.g. one median
+    // per town per quarter. Raw transaction rows are left to the spec's own aggregation. Labels are
+    // compared trimmed and upper-cased: HDB spells the same town differently across years
+    // ("ANG MO KIO" / "Ang Mo Kio"), which otherwise double-counts towns.
     const dim = flds.find((f) => {
       if (f === spec.x || f === spec.y || (spec.filters || []).some((m) => m.col === f)) return false;
-      if (new Set(recs.map((r) => r[f])).size < 2 || !recs.every((r) => toNumber(r[f]) == null)) return false;
-      return new Set(recs.map((r) => `${xk(r)}|${r[f]}`)).size === recs.length;
+      if (new Set(recs.map((r) => normLabel(r[f]))).size < 2 || !recs.every((r) => toNumber(r[f]) == null)) return false;
+      const keys = new Set(recs.map((r) => `${xk(r)}|${normLabel(r[f])}`)).size;
+      return keys >= recs.length * 0.95;
     });
     if (dim) {
-      const vals = [...new Set(recs.map((r) => String(r[dim] ?? "")))];
-      const nat = vals.find((v) => NATIONAL.test(v.trim()));
-      if (nat) { recs = recs.filter((r) => String(r[dim] ?? "") === nat); picked.push(nat); }
+      const vals = [...new Set(recs.map((r) => normLabel(r[dim])))].filter(Boolean);
+      const nat = vals.find((v) => NATIONAL.test(v));
+      if (nat) { const raw = String(recs.find((r) => normLabel(r[dim]) === nat)[dim]).trim(); recs = recs.filter((r) => normLabel(r[dim]) === nat); picked.push(raw); }
       else { spec.agg = "median"; picked.push(`median across ${vals.length} ${plural(humanize(dim).toLowerCase())}`); }
     }
   }
@@ -89,7 +97,7 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
     yLabel: wide ? humanize(labelField) : humanize(spec.y),
     y: spec.y,
     agg: spec.agg,
-    unit: normUnit(unitHint || guessUnit(seriesName) || (wide ? "" : guessUnit(spec.y))),
+    unit: normUnit(unitHint || guessUnit(seriesName) || (wide ? "" : guessUnit(spec.y))) || unitFromWords(`${seriesName} ${spec.y}`),
     decimals: sourceDecimals(recs, spec.y),
     estimate,
     seriesName,
@@ -159,9 +167,18 @@ export function normUnit(u) {
   if (/^(hours?|hrs?)$/i.test(t)) return "h";
   return t === "S$" ? "S$" : t.length <= 12 ? t : "";
 }
+/** Unit implied by the measure's own name, for labels that carry none ("Air Temperature Means …"). */
+export function unitFromWords(label) {
+  const t = String(label || "");
+  if (/temperature/i.test(t)) return "°C";
+  if (/rainfall|precipitation/i.test(t) && !/days?\b/i.test(t)) return "mm";
+  if (/relative humidity/i.test(t)) return "%";
+  if (/sunshine/i.test(t) && /hours?|duration/i.test(t)) return "h";
+  return "";
+}
 /** Values keep the precision the source publishes for small numbers ("1.0", not "1"). */
 export function fmtVal(v, unit, decimals = 0) {
-  const n = Math.abs(v) < 1000 && decimals > 0
+  const n = Math.abs(v) < 1e6 && decimals > 0
     ? v.toLocaleString("en-SG", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
     : formatNumber(v);
   if (unit === "S$") return `S$${n}`;

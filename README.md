@@ -134,12 +134,20 @@ Every dataset page shows:
 - The CSV link goes to the dataset's official page (`https://data.gov.sg/datasets/<id>/view`),
   because the download API returns signed URLs that expire after an hour.
 
+**Measuring load time.** `node tests/perf/measure.mjs <siteDir>` serves a built site, stubs every
+data.gov.sg call with 300–800 ms latency (full-size catalogue, a 246k-row table) and prints the
+time to first chart on the home page, a featured page, a small page and a big page.
+`node tests/perf/featured-fixture.mjs . dist --prebake` fills in `featured.json` and `data/` from
+fixtures, the way a live build does.
+
 **Rate limits and keys.** The APIs work without a key. Unauthenticated limits are low and
 reset every 10 seconds, with HTTP 429 when exceeded. So the build-time catalogue snapshot
 is the primary path. At runtime, requests go one at a time through a single queue
 spaced 2.2 s apart, never in parallel. A 429 or 5xx waits for `Retry-After` (capped at
 60 s), or else backs off, and retries. The catalogue is cached in localStorage for 24 h,
-and rows in sessionStorage for the tab's lifetime. No API key is used or stored. If
+and rows in sessionStorage for 1 h. Featured datasets are pre-baked at build time into
+`dist/data/<id>.json` (newest 10,000 rows), so their pages make no row requests. Other datasets
+draw from their first page at once and refine as the remaining pages arrive in parallel. No API key is used or stored. If
 you ever add one, keep it server-side, never in this repo.
 
 **Same-origin proxy (production).** When the page is served from `sggraphs.natwong.dev`,

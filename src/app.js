@@ -1,5 +1,5 @@
 import { CONFIG } from "./config.js";
-import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta } from "./api.js";
+import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta, prefetchRows } from "./api.js";
 import {
   isChartable, buildIndex, search, inferSpec, buildSeries, detectWide, wideToLong,
   humanize, guessUnit, formatNumber, formatPeriod, profileColumns, formatBytes,
@@ -287,45 +287,63 @@ async function renderDataset(r) {
     setTimeout(() => { const b = $("#share"); if (b) b.textContent = "Copy link"; }, 2000);
   };
 
+  // Rows first: a person is waiting for the chart. The first page is drawn as soon as it arrives
+  // (big tables), then the chart is redrawn once all pages are in.
+  const rowsP = loadRows(r.id, {
+    signal: ctl.signal,
+    onPartial: (part) => { if (!ctl.signal.aborted) showRows(r, part, { partial: true }); },
+    onProgress: ({ loaded, total }) => {
+      const want = Math.min(total, CONFIG.maxRows);
+      const s = $("#chart-state");
+      if (s && !s.hidden && loaded < want) s.innerHTML = `<span class="spinner" aria-hidden="true"></span> Loading rows · ${loaded.toLocaleString()} of ${want.toLocaleString()}`;
+      const more = $("#loading-more");
+      if (more) more.textContent = loaded < want ? `Loading more rows · ${loaded.toLocaleString()} of ${want.toLocaleString()}…` : "";
+    },
+  });
+
   // Full metadata (size, deprecation, coverage; title for deep links outside the loaded
-  // catalogue): one low-priority request,
-  // queued behind the rows. Runs even if the rows fail, so provenance still shows.
-  {
-    loadDatasetMeta(r.id, { signal: ctl.signal, low: true }).then((m) => {
-      if (!m || ctl.signal.aborted || !$("#ds-title")) return;
-      state.metaById.set(r.id, m);
-      renderResearch(r.id, lastRows.id === r.id ? lastRows.data : undefined);
-      if (m.deprecated && !$("#dep-note")) $(".ds-head .ds-meta").insertAdjacentHTML("afterend", `<p class="dep-note" id="dep-note" role="note">data.gov.sg marks this dataset as <strong>deprecated</strong>. Check its official page for a newer version.</p>`);
-      if ($("#ds-title").dataset.filled) return;
-      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
-      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
-    }).catch(() => {});
-  }
+  // catalogue): one low-priority request, started once the rows have settled so it never takes a
+  // rate-limit slot the row pages need. Runs even if the rows fail, so provenance still shows.
+  rowsP.catch(() => {}).then(() => (ctl.signal.aborted ? null : loadDatasetMeta(r.id, { signal: ctl.signal, low: true }))).then((m) => {
+    if (!m || ctl.signal.aborted || !$("#ds-title")) return;
+    state.metaById.set(r.id, m);
+    renderResearch(r.id, lastRows.id === r.id ? lastRows.data : undefined);
+    if (m.deprecated && !$("#dep-note")) $(".ds-head .ds-meta").insertAdjacentHTML("afterend", `<p class="dep-note" id="dep-note" role="note">data.gov.sg marks this dataset as <strong>deprecated</strong>. Check its official page for a newer version.</p>`);
+    if ($("#ds-title").dataset.filled) return;
+    $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
+    $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
+  }).catch(() => {});
 
   let data;
   try {
-    data = await loadRows(r.id, { signal: ctl.signal, onProgress: ({ loaded, total }) => {
-      const s = $("#chart-state"); if (s && total > loaded) s.innerHTML = `<span class="spinner" aria-hidden="true"></span> Loading rows · ${loaded.toLocaleString()} of ${Math.min(total, CONFIG.maxRows).toLocaleString()}`;
-    } });
+    data = await rowsP;
   } catch (e) {
     if (e.name === "AbortError") return;
+    $("#chart-state").hidden = false;
     $("#chart-state").innerHTML = `<span class="err">${esc(e.message)}</span> <button class="btn" type="button" id="retry-rows">Retry</button>`;
     $("#retry-rows").onclick = () => renderDataset(parseHash());
     return;
   }
   if (ctl.signal.aborted) return;
   syncTitle();
-  renderResearch(r.id, data);
+  showRows(r, data, { partial: false });
+}
+
+/** Reshape and draw a set of rows; called with the first page (partial) and again with all rows. */
+function showRows(r, data, { partial }) {
+  renderResearch(r.id, partial ? undefined : data);
+  if (!partial && $("#loading-more")) $("#loading-more").remove();
   // Reshape wide (period-as-column) tables into long form.
   let records = data.records, fields = data.fields;
   const wide = detectWide(fields);
   if (wide) { records = wideToLong(records, wide); fields = ["period", "series", "value"]; }
 
-  if (!records.length) return cantChart(r.id, "This dataset has no rows.");
+  if (!records.length) return partial ? undefined : cantChart(r.id, "This dataset has no rows.");
   const auto = inferSpec(records, fields);
-  if (!auto) return cantChart(r.id, "We can’t chart this dataset: it has no numeric column to plot.", fields, records);
+  if (!auto) return partial ? undefined : cantChart(r.id, "We can’t chart this dataset: it has no numeric column to plot.", fields, records);
   const prof = profileColumns(records, fields);
   drawFor(r, records, fields, prof, auto, data, wide);
+  if (partial && !$("#loading-more")) $("#note").insertAdjacentHTML("beforebegin", `<p class="loading-more" id="loading-more" role="status"><span class="spinner" aria-hidden="true"></span> Loading more rows…</p>`);
 }
 
 /** Clear "can't chart" state with a way out, plus a sample of the rows when there are any. */
@@ -507,21 +525,28 @@ function renderTable(fields, rows, label) {
 }
 
 // ---------- global ----------
+// Prefetch a dataset when a person rests on or focuses its link: the static pre-baked file for
+// featured datasets, otherwise the first rows (only when the rate window is mostly free).
+{
+  const featuredIds = new Set(FEATURED.map((f) => f.id));
+  let timer = null;
+  const idOf = (e) => e.target.closest?.('a[href^="#/d/"]')?.getAttribute("href").slice(4).split("?")[0];
+  const arm = (e) => {
+    const id = idOf(e);
+    if (!id) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => prefetchRows(id, { prebakedOnly: featuredIds.has(id) }), 150);
+  };
+  document.addEventListener("pointerover", arm);
+  document.addEventListener("focusin", arm);
+  document.addEventListener("pointerout", (e) => { if (idOf(e)) clearTimeout(timer); });
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/input|select|textarea/i.test(document.activeElement.tagName)) {
     e.preventDefault();
     if (parseHash().name !== "home") location.hash = "#/";
     setTimeout(() => $("#q")?.focus(), 0);
   }
-});
-
-// theme toggle
-const root = document.documentElement;
-try { const t = localStorage.getItem("sgraphs:theme"); if (t) root.dataset.theme = t; } catch {}
-$("#theme").addEventListener("click", () => {
-  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  root.dataset.theme = dark ? "light" : "dark";
-  try { localStorage.setItem("sgraphs:theme", root.dataset.theme); } catch {}
 });
 
 render();
