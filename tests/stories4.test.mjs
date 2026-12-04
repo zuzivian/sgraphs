@@ -125,3 +125,13 @@ test("income: deciles as columns, one row per year (data.gov.sg's real layout)",
   assert.deepEqual(s.panels[1].series.map((x) => x.label), ["From work", "After transfers"]);
   assert.throws(() => decileSections({ fields: cols, records: [{ [cols[0]]: "1" }] }), /no column holds periods.*first row/);
 });
+test("income: years as columns, deciles as rows labelled in a 'Dollar' column (data.gov.sg's 2015-2025 table)", () => {
+  const years = [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025];
+  const labels = ["Total", "IncomeDecile1_1st_10thPercentile2", "IncomeDecile1_11th_20thPercentile", ...[3, 4, 5, 6, 7, 8, 9].map((d) => `IncomeDecile1_${(d - 1) * 10 + 1}st_${d * 10}thPercentile`), "IncomeDecile1_91st_100thPercentile"];
+  const records = labels.map((l, i) => ({ _id: i + 1, Dollar: l, ...Object.fromEntries(years.map((y) => [String(y), String(1000 * (i || 5) + (y - 2015) * 40)])) }));
+  const rows = { fields: ["Dollar", ...years.map(String)], records };
+  const s = buildIncome({ rows, title: "Average Monthly Household Market Income Among Resident Employed Households by Deciles, 2015-2025" });
+  assert.equal(s.periods[0], "2015"); assert.equal(s.periods.at(-1), "2025");
+  assert.equal(s.panels[0].series[0].values[0], 1000);
+  assert.equal(s.facts.deciles.length, 10);
+});

@@ -758,7 +758,7 @@ export function decileSections(rows) {
     let header = "";
     for (const r of recs) {
       const l = String(r[wide.labelField] ?? "").trim().replace(/\s+/g, " ");
-      const d = decileOf(l);
+      const d = decileOfColumn(l); // also reads "IncomeDecile1_1st_10thPercentile2"-style labels
       if (d == null) { header = l; others.push(l); continue; }
       const s = new Map();
       for (const pf of wide.periodFields) { const p = parsePeriod(pf), n = toNumber(r[pf]); if (p && n != null) { grain ??= p.grain; s.set(p.t, n); } }
@@ -768,9 +768,9 @@ export function decileSections(rows) {
     const t = seriesTable(rows);
     grain = t.grain;
     for (const [label, s] of t.series) {
-      const parts = label.split(" · "), k = parts.findIndex((x) => decileOf(x) != null);
+      const parts = label.split(" · "), k = parts.findIndex((x) => decileOfColumn(x) != null);
       if (k < 0) { others.push(label); continue; }
-      put(parts.filter((_, i) => i !== k).join(" · "), decileOf(parts[k]), s);
+      put(parts.filter((_, i) => i !== k).join(" · "), decileOfColumn(parts[k]), s);
     }
   }
   return { grain, sections, others };

@@ -1,7 +1,7 @@
 // Dataset page for record tables (no numeric measure): derived, clearly labelled views counted
 // from the rows. The view and its column choices live in the URL (?view=&col=&date=).
 import { renderChart } from "./chart.js";
-import { humanize, formatNumber, formatPeriod } from "./parse.js";
+import { humanize, formatNumber, formatPeriod, detectWide } from "./parse.js";
 import {
   recordRoles, recordViews, countOverTime, countByWeekday, calendarDays, countByCategory,
   categoryOverTime, durations, countByDistrict, hexbin, textSummary,
@@ -16,6 +16,8 @@ const GRAIN = { day: "day", month: "month", year: "year", quarter: "quarter", ha
 
 /** Roles + views for a table, or null if nothing can be counted. */
 export function recordPlan(records, fields) {
+  // Years as columns is a wide time series (charted as lines), never a record table.
+  if (detectWide(fields)) return null;
   const roles = recordRoles(records, fields);
   const views = recordViews(roles);
   return views.some((v) => v.id !== "text") ? { roles, views } : null;
