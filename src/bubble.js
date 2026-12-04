@@ -77,7 +77,7 @@ export function mountBubble(root, data, opts = {}) {
     W = Math.round(plot.clientWidth) || 600;
     const narrow = W < 560;
     H = narrow ? 360 : 460;
-    M = { t: 16, r: 16, b: 52, l: narrow ? 56 : 72 };
+    M = { t: 16, r: 16, b: 52, l: narrow ? 74 : 84 };
     const iw = W - M.l - M.r, ih = H - M.t - M.b;
     const ax = axis("x", x0, x1, iw, M.l, false), ay = axis("y", y0, y1, ih, M.t + ih, true);
     X = ax.map; Y = ay.map;
@@ -88,7 +88,7 @@ export function mountBubble(root, data, opts = {}) {
     for (const t of ay.ticks) { el("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t) }, g); el("text", { x: M.l - 8, y: Y(t), dy: "0.32em", "text-anchor": "end", class: "tick" }, g).textContent = tickFmt(t, data.y.unit); }
     for (const t of ax.ticks) { el("line", { x1: X(t), x2: X(t), y1: M.t, y2: M.t + ih }, g); el("text", { x: X(t), y: M.t + ih + 18, "text-anchor": "middle", class: "tick" }, g).textContent = tickFmt(t, data.x.unit); }
     el("text", { x: M.l + iw / 2, y: H - 8, "text-anchor": "middle", class: "axis-label" }, svg).textContent = `${data.x.label} (${data.x.unit})${scale.x === "log" ? " · log scale" : ""}`;
-    el("text", { x: 14, y: M.t + ih / 2, transform: `rotate(-90 14 ${M.t + ih / 2})`, "text-anchor": "middle", class: "axis-label" }, svg).textContent = `${data.y.label} (${data.y.unit})${scale.y === "log" ? " · log scale" : ""}`;
+    el("text", { x: 12, y: M.t + ih / 2, transform: `rotate(-90 12 ${M.t + ih / 2})`, "text-anchor": "middle", class: "axis-label" }, svg).textContent = `${data.y.label} (${data.y.unit})${scale.y === "log" ? " · log scale" : ""}`;
     // Iso-yield guides: rent = yield × price / 12. Straight on linear and on log-log axes.
     const clip = el("clipPath", { id: `clip-${opts.id || "b"}` }, el("defs", {}, svg));
     el("rect", { x: M.l, y: M.t, width: iw, height: ih }, clip);

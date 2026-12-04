@@ -188,7 +188,7 @@ test("home shelves: lazy cards with computed captions; failed card hidden; Surpr
   const { p, ctx, errors } = await page(1280);
   await p.goto(BASE);
   await p.locator(".shelf").first().waitFor();
-  assert.equal(await p.locator(".shelf").count(), 5);
+  assert.equal(await p.locator("#shelves .shelf").count(), 5);
   assert.equal(await p.locator("#results-section").isHidden(), true);
   // Cards fill as they scroll into view; scroll through the page.
   for (let y = 0; y < 4000; y += 500) { await p.mouse.wheel(0, 500); await p.waitForTimeout(150); }
@@ -325,7 +325,9 @@ async function storyPage({ reducedMotion = "no-preference", width = 1280 } = {})
   await p.route("**/stories/hdb-towns.json", (r) => r.fulfill({ contentType: "application/json", body }));
   await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
   await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: '{"cards":{}}' }));
-  await p.route(/data\.gov\.sg/, (r) => { api++; r.fulfill({ status: 404, body: "{}" }); });
+  // Count dataset row/metadata requests only; the app-wide catalogue load is separate (and only
+  // hits the API here because this test removes catalog.json).
+  await p.route(/data\.gov\.sg/, (r) => { if (/datastore_search|\/metadata/.test(r.request().url())) api++; r.fulfill({ status: 404, body: "{}" }); });
   return { p, ctx, errors, api: () => api };
 }
 const periodIdx = (p) => p.locator(".bubble-controls input[type=range]").inputValue().then(Number);
@@ -347,7 +349,7 @@ test("story: renders from static JSON, autoplays, pauses, narrative is computed"
   assert.equal(await periodIdx(p), at, "paused");
   await p.getByRole("button", { name: "Play" }).waitFor();
   assert.match(await p.locator("#story-sources").textContent(), /Housing & Development Board\. \(\d{4}\)\. Median Resale Prices for Registered Applications by Town and Flat Type \[Data set\]/);
-  assert.equal(api(), 0, "no data.gov.sg calls on a story page");
+  assert.equal(api(), 0, "a story page makes no row or metadata requests");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

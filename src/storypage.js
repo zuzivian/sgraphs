@@ -85,8 +85,8 @@ export async function renderStory(view, slug, { signal } = {}) {
   if (d.size?.note) $("#story-size").textContent = d.size.note;
   const accessed = new Date();
   $("#story-sources").innerHTML = s.sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a> · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
-    <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("") +
-    `<li class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.stats.entities} ${esc((s.entityLabel || "item").toLowerCase())}s, ${d.stats.periods} periods.</li>`;
+    <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
+  $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.stats.entities} ${esc((s.entityLabel || "item").toLowerCase())}s, ${d.stats.periods} periods.</p>`);
   const chartRoot = $("#story-chart");
   chartRoot.innerHTML = "";
   const chart = mountBubble(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe: `${s.title}: ${d.x.label} against ${d.y.label}, ${d.periods[0]} to ${d.periods.at(-1)}` });
