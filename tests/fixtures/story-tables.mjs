@@ -101,28 +101,29 @@ export function coeTable({ from = 2002, to = 2026, toMonth = 9 } = {}) {
   return { records, fields: ["_id", "month", "bidding_no", "vehicle_class", "quota", "bids_success", "bids_received", "premium"] };
 }
 /** SingStat-style monthly wide tables for container throughput and Changi passengers. */
-export function throughputTables({ from = 1995, to = 2026, toMonth = 8 } = {}) {
+export function throughputTables({ from = 1995, to = 2026, toMonth = 8, portLabel = "Total Container Throughput (Thousand Twenty-Foot Equivalent Units)" } = {}) {
   const cols = [];
   for (let y = to; y >= from; y--) for (let m = 11; m >= 0; m--) { if (y === to && m > toMonth) continue; cols.push([y, m]); }
   const covid = (y, m) => { const k = (y - 2020) * 12 + m; return k >= 2 && k < 30 ? (k < 4 ? 0.3 : 0.02 + Math.max(0, k - 18) * 0.06) : 1; };
-  const port = { _id: 1, DataSeries: "Total Container Throughput (Thousand Twenty-Foot Equivalent Units)", ...Object.fromEntries(cols.map(([y, m]) => [`${y}${MON[m]}`, String(Math.round(1000 + (y - 1995) * 70 + rnd() * 80))])) };
+  const port = { _id: 1, DataSeries: portLabel, ...Object.fromEntries(cols.map(([y, m]) => [`${y}${MON[m]}`, String(Math.round(1000 + (y - 1995) * 70 + rnd() * 80))])) };
   const pax = { _id: 1, DataSeries: "Total Passengers (Number)", ...Object.fromEntries(cols.map(([y, m]) => [`${y}${MON[m]}`, String(Math.round((1.8e6 + (y - 1995) * 1.4e5) * covid(y, m) * (0.95 + rnd() * 0.1)))])) };
   const arr = { _id: 2, DataSeries: "Aircraft Arrivals (Number)", ...Object.fromEntries(cols.map(([y, m]) => [`${y}${MON[m]}`, "9000"])) };
   const f = ["_id", "DataSeries", ...cols.map(([y, m]) => `${y}${MON[m]}`)];
   return { port: { records: [port], fields: f }, air: { records: [arr, pax], fields: f } };
 }
 /** MOM-style long table: year | sex | age | lfpr */
-export function lfprTable({ from = 1991, to = 2025 } = {}) {
+export function lfprTable({ from = 1991, to = 2025, overallAge = "15 & Over", skipYears = [] } = {}) {
   const bands = ["15 - 19", "20 - 24", "25 - 29", "30 - 34", "35 - 39", "40 - 44", "45 - 49", "50 - 54", "55 - 59", "60 - 64", "65 - 69", "70 & Over"];
   const records = []; let id = 1;
   for (let y = from; y <= to; y++) for (const sex of ["Male", "Female"]) {
+    if (skipYears.includes(y)) continue;
     for (const [k, b] of bands.entries()) {
       const age = 17 + k * 5, t = (y - from) / (to - from);
       const men = Math.max(5, 95 - Math.abs(age - 40) * 1.2 - (age > 60 ? (age - 60) * 3 : 0) - (age < 25 ? 40 : 0) + t * 5);
       const women = Math.max(3, men * (0.45 + t * 0.4) - (age > 30 && age < 45 ? (1 - t) * 15 : 0));
       records.push({ _id: id++, year: String(y), sex, age: b, lfpr: (sex === "Male" ? men : women).toFixed(1) });
     }
-    records.push({ _id: id++, year: String(y), sex, age: "15 & Over", lfpr: (sex === "Male" ? 76 : 50 + (y - from) * 0.3).toFixed(1) });
+    records.push({ _id: id++, year: String(y), sex, age: overallAge, lfpr: (sex === "Male" ? 76 : 50 + (y - from) * 0.3).toFixed(1) });
   }
   return { records, fields: ["_id", "year", "sex", "age", "lfpr"] };
 }
