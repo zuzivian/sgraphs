@@ -353,7 +353,8 @@ select:disabled, input:disabled { opacity: .55; }
 .explore .tooltip { position: absolute; }
 @media (max-width: 560px) { .ex-card { grid-template-columns: 1fr; } .ex-card .spark, .ex-card .spark-ph { grid-row: auto; } .tl { --lw: 42%; } .tm-cell { padding: 6px 8px; } .tm-label { font-size: 0.8rem; } }
 #ex-results { position: relative; }
-.time-strip { position: relative; height: 18px; margin: -4px 0 6px; flex: 1 1 100%; }
+.time-strip { display: block; position: relative; height: 18px; margin: 2px 9px 0; }
+.story-controls .slider:has(.time-strip) { flex-direction: column; }
 .time-strip .gap { position: absolute; top: 4px; height: 8px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
 .time-strip .gap-label { position: absolute; top: 0; font-size: 0.72rem; color: var(--ink-3); white-space: nowrap; transform: translateX(-50%); background: var(--surface); padding: 0 4px; }
 .gap-note { font-size: 0.85rem; color: var(--ink-2); margin: 4px 0 0; min-height: 1.2em; }

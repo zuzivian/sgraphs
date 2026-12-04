@@ -7,6 +7,7 @@
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 //   SKIP_STORIES=1            skip pre-building dist/stories/*.json
+//   SPARKS_N=300              how many Explore cards get a sparkline (0 = none; 1 request each)
 import { rmSync, mkdirSync, cpSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
@@ -19,6 +20,8 @@ import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle }
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
+import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
+import { sparkFrom } from "../src/sparks.js";
 import { STORIES } from "../src/stories.js";
 
 const out = new URL("../dist/", import.meta.url);
@@ -54,7 +57,11 @@ try {
 const datasets = [...new Map(all.map((d) => [d.id, d])).values()];
 const complete = pages != null && pagesFetched >= pages && !stopReason;
 if (datasets.length) {
-  writeFileSync(new URL("catalog.json", out), JSON.stringify({ fetchedAt: new Date().toISOString(), complete, pages, pagesFetched, datasets }));
+  const catJson = JSON.stringify({ fetchedAt: new Date().toISOString(), complete, pages, pagesFetched, datasets });
+  writeFileSync(new URL("catalog.json", out), catJson);
+  const lean = JSON.stringify({ fetchedAt: "", complete, pages, pagesFetched, datasets: datasets.map(({ size, frequency, collections, ...d }) => d) });
+  const gz = (t) => gzipSync(Buffer.from(t)).length;
+  console.log(`catalog.json: ${catJson.length} bytes, gzip ${gz(catJson)} (without the new size/frequency/collection fields: gzip ${gz(lean)}); datasets with size=${datasets.filter((d) => d.size).length} frequency=${datasets.filter((d) => d.frequency).length} collections=${datasets.filter((d) => d.collections).length}`);
   console.log(`wrote dist/catalog.json: ${datasets.length} datasets, ${pagesFetched}/${pages} pages, ${complete ? "COMPLETE" : `PARTIAL (${stopReason})`}, ${Math.round((Date.now() - started) / 1000)} s`);
 } else {
   console.warn(`catalogue snapshot skipped (${stopReason || "no datasets"}); the site will load the first pages at runtime`);
@@ -154,6 +161,34 @@ if (!process.env.SKIP_FEATURED) {
   writeFileSync(new URL("featured.json", out), JSON.stringify({ builtAt: new Date().toISOString(), cards }));
   console.log(`wrote dist/featured.json: ${ok}/${FEATURED.length} cards ready`);
 }
+
+// ---------- 5. sparklines for Explore cards (one request each, newest rows) ----------
+const SPARKS_N = process.env.SPARKS_N != null ? Number(process.env.SPARKS_N) : 300;
+async function buildSparks() {
+  console.log("\n--- sparklines ---");
+  if (!datasets.length) { console.log("SKIP sparklines: no catalogue snapshot"); return; }
+  const t0 = Date.now();
+  const targets = pickSparkTargets(annotate(datasets), { n: SPARKS_N, cap: 0.15 });
+  const sparks = {}, failed = [], skipped = [];
+  for (const [k, d] of targets.entries()) {
+    try {
+      const json = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(d.id)}&limit=1000&sort=${encodeURIComponent("_id desc")}`, { only429: true });
+      const s = sparkFrom(parseRows(json));
+      if (s.skip) skipped.push(`${d.id} (${s.skip})`); else sparks[d.id] = s;
+    } catch (e) { failed.push(`${d.id} (${e.message.slice(0, 80)})`); }
+    if ((k + 1) % 50 === 0) console.log(`sparklines ${k + 1}/${targets.length} (${Math.round((Date.now() - t0) / 1000)} s)`);
+  }
+  const body = JSON.stringify({ builtAt: new Date().toISOString(), n: SPARKS_N, sparks });
+  writeFileSync(new URL("sparks.json", out), body);
+  const okList = targets.filter((d) => sparks[d.id]);
+  console.log(`sparklines: attempted=${targets.length} (of N=${SPARKS_N}) ok=${okList.length} failed=${failed.length} skipped=${skipped.length} time=${Math.round((Date.now() - t0) / 1000)} s`);
+  console.log(`  per topic (ok/attempted): ${facetCounts(targets, "topic").map(([t, n]) => `${topicLabel(t)} ${okList.filter((d) => d.topic === t).length}/${n}`).join(", ")}`);
+  console.log(`  top agencies: ${facetCounts(targets, "agency").slice(0, 6).map(([a, n]) => `${a} ${n}`).join(", ")}`);
+  console.log(`  sparks.json: ${body.length} bytes, gzip ${gzipSync(Buffer.from(body)).length}`);
+  if (failed.length) console.log(`  failed: ${failed.slice(0, 10).join("; ")}${failed.length > 10 ? ` … +${failed.length - 10}` : ""}`);
+  if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 10).join("; ")}${skipped.length > 10 ? ` … +${skipped.length - 10}` : ""}`);
+}
+if (SPARKS_N > 0) await buildSparks().catch((e) => console.log(`SKIP sparklines: ${e.message}`));
 
 // ---------- 4. stories: pre-built so story pages make no API calls ----------
 /**

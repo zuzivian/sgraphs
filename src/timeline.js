@@ -29,10 +29,10 @@ export function mountTimeline(root, opts) {
     <div class="bubble-controls story-controls">
       <button type="button" class="btn small play" aria-label="Play" aria-pressed="false">▶ Play</button>
       <label class="slider"><span class="sr-only">Period</span>
-        <input type="range" min="${times ? times[0] : 0}" max="${times ? times[N - 1] : N - 1}" step="1" value="${times ? times[f] : f}" aria-valuetext="${esc(labels[f])}"></label>
+        <input type="range" min="${times ? times[0] : 0}" max="${times ? times[N - 1] : N - 1}" step="1" value="${times ? times[f] : f}" aria-valuetext="${esc(labels[f])}">
+      ${gaps.length ? `<span class="time-strip" aria-hidden="true">${gaps.map(([a, b]) => { const pos = (t) => ((t - times[0]) / (times[N - 1] - times[0])) * 100; return `<span class="gap" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"></span><span class="gap-label" style="left:${(pos(a) + pos(b)) / 2}%">no annual data</span>`; }).join("")}</span>` : ""}</label>
       <output class="period-out" aria-live="off">${esc(labels[f])}</output>
       ${opts.extraControls || ""}
-      ${gaps.length ? `<div class="time-strip" aria-hidden="true">${gaps.map(([a, b]) => { const pos = (t) => ((t - times[0]) / (times[N - 1] - times[0])) * 100; return `<span class="gap" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"></span><span class="gap-label" style="left:${(pos(a) + pos(b)) / 2}%">no annual data</span>`; }).join("")}</div>` : ""}
     </div>
     <p class="gap-note" aria-live="off"></p>
     <div class="story-plot" tabindex="0" role="group" aria-label="${esc(opts.describe || "Animated chart")}. Space plays or pauses; left and right arrows step; Home and End jump."></div>

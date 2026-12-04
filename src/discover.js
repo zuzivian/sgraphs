@@ -153,3 +153,34 @@ export function timelineDomain(list) {
   const lo = Math.min(...spans.map((s) => s[0])), hi = Math.max(...spans.map((s) => s[1]));
   return [Math.floor(lo / 10) * 10, Math.max(Math.ceil((hi + 1) / 10) * 10, lo + 10)];
 }
+
+/**
+ * Which datasets get a build-time sparkline: up to `n` chartable, non-deprecated time series,
+ * best first (longest coverage, then most recently updated), dealt round-robin across topics so
+ * every topic is represented, with no agency (or collection) above `cap` of the total. Pure.
+ */
+export function pickSparkTargets(list, { n = 300, cap = 0.15 } = {}) {
+  const maxPer = Math.max(1, Math.floor(n * cap));
+  const cands = list.filter((d) => !d.deprecated && isTimeSeries(d)).sort((a, b) => b.years - a.years || (b.updated || "").localeCompare(a.updated || "") || a.id.localeCompare(b.id));
+  const queues = new Map();
+  for (const d of cands) { if (!queues.has(d.topic)) queues.set(d.topic, []); queues.get(d.topic).push(d); }
+  const perAgency = new Map(), perCollection = new Map(), out = [];
+  const fits = (d) => (perAgency.get(d.agency) || 0) < maxPer && (d.collections || []).every((c) => (perCollection.get(c) || 0) < maxPer);
+  let progress = true;
+  while (out.length < n && progress) {
+    progress = false;
+    for (const q of queues.values()) {
+      while (q.length && !fits(q[0])) q.shift();
+      const d = q.shift();
+      if (!d) continue;
+      out.push(d); progress = true;
+      perAgency.set(d.agency, (perAgency.get(d.agency) || 0) + 1);
+      for (const c of d.collections || []) perCollection.set(c, (perCollection.get(c) || 0) + 1);
+      if (out.length >= n) break;
+    }
+  }
+  return out;
+}
+
+/** Round to `sig` significant figures (keeps the payload small). Pure. */
+export const roundSig = (v, sig = 3) => (v === 0 || !Number.isFinite(v) ? v : Number(v.toPrecision(sig)));

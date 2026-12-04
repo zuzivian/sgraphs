@@ -7,7 +7,8 @@ const INTERVAL_MS = 2200;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let last = 0;
 export let requests = 0;
-export async function get(url) {
+/** GET JSON. With { only429: true }, a network error or 5xx fails at once (no retries); 429s still wait. */
+export async function get(url, { only429 = false } = {}) {
   for (let i = 0; i < 6; i++) {
     const wait = last + INTERVAL_MS - Date.now();
     if (wait > 0) await sleep(wait);
@@ -15,7 +16,8 @@ export async function get(url) {
     requests++;
     let res;
     try { res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30000) }); }
-    catch (e) { if (i < 5) { await sleep(5000); continue; } throw e; }
+    catch (e) { if (i < 5 && !only429) { await sleep(5000); continue; } throw e; }
+    if (only429 && res.status >= 500) throw new Error(`HTTP ${res.status} for ${url}`);
     if (res.status === 429 || res.status >= 500) {
       const ra = Number(res.headers.get("Retry-After"));
       await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(60, ra) * 1000 : 11000 * (i + 1));

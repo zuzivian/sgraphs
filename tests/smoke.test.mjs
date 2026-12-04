@@ -546,6 +546,7 @@ test("story ageing: years with no data are shown as gaps, not tweened", async ()
   await p.locator(".story-plot").focus();
   await p.keyboard.press("Home");
   assert.match(await p.locator(".gap-note").textContent(), /No annual data between 1990 and 2000/);
+  await storyShot(p, "prC-after-ageing-gaps-1280");
   await p.keyboard.press("ArrowRight");
   assert.equal(await p.locator(".period-out").textContent(), "2000");
   assert.equal(await r.inputValue(), "2000", "slider is spaced by real years");

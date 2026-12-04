@@ -78,3 +78,35 @@ test("catalogue parser keeps size, frequency and collections only when present",
   assert.equal(datasets[0].size, 1234); assert.equal(datasets[0].frequency, "Monthly"); assert.deepEqual(datasets[0].collections, ["12"]);
   assert.deepEqual(Object.keys(datasets[1]).filter((k) => ["size", "frequency", "collections"].includes(k)), []);
 });
+import { pickSparkTargets, roundSig } from "../src/discover.js";
+test("sparkline targets: best first, spread across topics, no agency above the cap", () => {
+  const list = annotate([
+    ...Array.from({ length: 200 }, (_, i) => ds(`Rainfall station ${i}`, "National Environment Agency", { coverageStart: "1960-01-01", coverageEnd: "2026-01-01" })),
+    ...Array.from({ length: 50 }, (_, i) => ds(`HDB resale table ${i}`, "Housing & Development Board", { coverageStart: "1990-01-01", coverageEnd: "2026-01-01" })),
+    ...Array.from({ length: 50 }, (_, i) => ds(`Bus ridership ${i}`, "Land Transport Authority", { coverageStart: `${2000 + (i % 20)}-01-01`, coverageEnd: "2026-01-01" })),
+    ds("Deprecated long one", "Other Agency", { coverageStart: "1900-01-01", coverageEnd: "2026-01-01", deprecated: true }),
+    ds("Map of things", "Other Agency", { format: "GEOJSON", coverageStart: "1950-01-01", coverageEnd: "2026-01-01" }),
+  ]);
+  const t = pickSparkTargets(list, { n: 60, cap: 0.15 });
+  assert.equal(t.length, 27, "9 per agency (15% of 60) x 3 agencies");
+  const per = facetCounts(t, "agency");
+  assert.ok(per.every(([, c]) => c <= 9));
+  assert.ok(!t.some((d) => d.deprecated || d.format !== "CSV"));
+  assert.deepEqual(facetCounts(t, "topic").map(([k]) => k).sort(), ["environment", "housing", "transport"]);
+  const bus = t.filter((d) => d.agency === "Land Transport Authority");
+  assert.ok(bus[0].years >= bus.at(-1).years, "longest history first within a topic");
+  assert.equal(roundSig(123456), 123000); assert.equal(roundSig(0.0012345), 0.00123); assert.equal(roundSig(0), 0);
+});
+import { sparkFrom } from "../src/sparks.js";
+import { readFileSync } from "node:fs";
+test("sparkFrom: headline series, at most 60 points, 3 significant figures; non-series skipped", async () => {
+  const { parseRows } = await import("../src/parse.js");
+  const rows = (f) => parseRows(JSON.parse(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8")));
+  const s = sparkFrom(rows("rows-d_fx_resale_monthly.json"));
+  assert.ok(!s.skip, JSON.stringify(s));
+  assert.ok(s.points.length >= 3 && s.points.length <= 60);
+  assert.ok(s.points.every((v) => Number(v.toPrecision(3)) === v));
+  assert.match(s.from, /\d{4}/); assert.match(s.to, /\d{4}/);
+  assert.ok(sparkFrom(rows("rows-d_fx_directory.json")).skip);
+  assert.equal(sparkFrom({ records: [], fields: [] }).skip, "no rows");
+});
