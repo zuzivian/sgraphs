@@ -36,7 +36,7 @@ export function renderShelves(root, { signal } = {}) {
     if (li.dataset.state) return;
     li.dataset.state = "loading";
     const cfg = FEATURED.find((f) => f.id === li.dataset.id);
-    loadCard(cfg.id, (rows) => summarize(rows, { prefer: cfg.prefer }), { signal }).then((s) => {
+    loadCard(cfg.id, (rows) => summarize(rows, { prefer: cfg.prefer, unit: cfg.unit }), { signal }).then((s) => {
       if (signal?.aborted) return;
       const cap = s && (caption(s, cfg.caption) || caption(s, "auto"));
       if (!s || !cap) return drop(li);

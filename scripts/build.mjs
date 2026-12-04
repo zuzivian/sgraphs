@@ -139,7 +139,7 @@ if (!process.env.SKIP_FEATURED) {
       const meta = parseDatasetMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(f.id)}/metadata`), f.id);
       if (meta?.deprecated) { cards[f.id] = null; failsInARow = 0; console.log(`HIDE ${f.id} ${f.title}: deprecated on data.gov.sg`); continue; }
       const rows = await fetchAllRows(f.id);
-      const s = summarize(rows, { prefer: f.prefer });
+      const s = summarize(rows, { prefer: f.prefer, unit: f.unit });
       const w = detectWide(rows.fields);
       const shaped = w ? { records: wideToLong(rows.records, w), fields: ["period", "series", "value"] } : rows;
       const spec = inferSpec(shaped.records, shaped.fields, { prefer: f.prefer });
@@ -149,7 +149,12 @@ if (!process.env.SKIP_FEATURED) {
       failsInARow = 0;
       const why = rows.total > rows.records.length ? `only ${rows.records.length} of ${rows.total} rows (over the ${CARD_MAX_ROWS} cap)` : "no chartable numeric series";
       console.log(`${cards[f.id] ? "OK  " : "HIDE"} ${f.id} ${f.title}: ${s ? `${s.kind}, ${s.points.length} pts, series="${s.seriesName}" -> "${cap?.text}"` : `not summarisable: ${why}`}`);
-      console.log(`     rows=${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}] ${w ? "(wide->long) " : ""}x=${spec?.x} y=${spec?.y} measures=${JSON.stringify((spec?.filters || []).map((m) => `${m.col}=${m.value} (of ${m.values.length})`))}`);
+      console.log(`     rows=${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}] ${w ? "(wide->long) " : ""}x=${spec?.x} y=${spec?.y} measures=${JSON.stringify((spec?.filters || []).map((m) => `${m.col}=${m.value} (of ${m.values.length})`))} unit=${s?.unit || "-"} decimals=${s?.decimals ?? "-"} estimate=${s?.estimate || "-"}`);
+      // Raw latest row(s) for the chosen slice, to check estimate flags and precision by eye.
+      if (s && spec?.x) {
+        const lastLabel = s.points.at(-1)?.label;
+        console.log(`     latest=${lastLabel} raw=${JSON.stringify(rows.records.filter((r) => Object.values(r).some((v) => String(v) === String(s.points.at(-1)?.label).replace(" Q", "-Q"))).slice(0, 2)).slice(0, 300)}`);
+      }
     } catch (e) {
       failsInARow++;
       console.log(`SKIP ${f.id} ${f.title}: ${e.message} (card will load lazily at runtime)`);

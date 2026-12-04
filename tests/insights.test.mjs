@@ -147,11 +147,11 @@ test("fix 3: fiscal-position style table reads one line, not the sum of all % li
     ["Overall Fiscal Position (% Of GDP)", (i) => (i % 2 ? -1.2 : 0.8)], ["Net Investment Returns Contribution (% Of GDP)", () => 3.4]]));
   const s = summarize(data, { prefer: /overall fiscal/i });
   assert.equal(s.seriesName, "Overall Fiscal Position (% Of GDP)");
-  assert.equal(caption(s, "latest").text, "Latest: 2024 · -1.2");
+  assert.equal(caption(s, "latest").text, "Latest: 2024 · -1.2% of GDP");
   // Without a hint the default is still a single named line, never a sum (old bug: 74.4).
   const d = summarize(data);
   assert.equal(d.seriesName, "Total Expenditure (% Of GDP)", "a 'Total …' label is the default headline");
-  assert.equal(caption(d, "latest").text, "Latest: 2024 · 17.9");
+  assert.equal(caption(d, "latest").text, "Latest: 2024 · 17.9% of GDP");
 });
 test("fix 4: births table picks live-births, not births + rates added together", () => {
   const data = longRows(yearsLong(1960, 2024, [
@@ -169,4 +169,71 @@ test("measureFilters leaves single-measure tables alone", async () => {
   const w = fx("rows-d_fx_cpi_wide.json");
   assert.equal(summarize(w).seriesName, "All Items");
   assert.equal(measureFilters([{ a: "x", v: "1" }], ["a", "v"], { x: "a", y: "v", xKind: "category" }).length, 0);
+});
+
+// ---- second live round (Dec 2026) ----
+test("fiscal: keeps the source's one decimal, adds % of GDP, flags a budget estimate", async () => {
+  const recs = [];
+  for (let y = 2015; y <= 2026; y++) {
+    recs.push({ year: String(y), level_1: "Overall Fiscal Position", value: y === 2026 ? "1.0" : (y % 2 ? "-1.2" : "0.8"), remarks: y === 2026 ? "Budget estimate" : "" });
+    recs.push({ year: String(y), level_1: "Operating Revenue", value: "16.2", remarks: "" });
+  }
+  const s = summarize({ records: recs, fields: ["year", "level_1", "value", "remarks"], total: recs.length }, { prefer: /overall fiscal/i, unit: "% of GDP" });
+  assert.equal(s.decimals, 1);
+  assert.equal(s.estimate, "budget");
+  assert.equal(caption(s, "latest").text, "Latest: 2026 (budget) · 1.0% of GDP");
+  // No estimate marker -> no note.
+  const plain = summarize({ records: recs.map((r) => ({ ...r, remarks: "" })), fields: ["year", "level_1", "value", "remarks"], total: recs.length }, { prefer: /overall fiscal/i, unit: "% of GDP" });
+  assert.equal(caption(plain, "latest").text, "Latest: 2026 · 1.0% of GDP");
+});
+
+const hdbMedian = ({ national = false } = {}) => {
+  // Shape of HDB "median resale prices by town and flat type": quarter | town | flat_type | price,
+  // one row per (quarter, town, flat type); small flat types are mostly "-" or "na".
+  const towns = ["ANG MO KIO", "BEDOK", "PUNGGOL", ...(national ? ["SINGAPORE"] : [])];
+  const types = ["1-ROOM", "2-ROOM", "3-ROOM", "4-ROOM", "5-ROOM"];
+  const base = { "ANG MO KIO": 400000, BEDOK: 380000, PUNGGOL: 450000, SINGAPORE: 420000 };
+  const recs = [];
+  for (let y = 2018; y <= 2024; y++) for (let q = 1; q <= 4; q++) for (const t of towns) for (const ft of types) {
+    const k = (y - 2018) * 4 + q;
+    const blank = ft === "1-ROOM" ? k % 9 !== 0 : ft === "2-ROOM" ? k % 3 !== 0 : false;
+    recs.push({ quarter: `${y}-Q${q}`, town: t, flat_type: ft, price: blank ? (k % 2 ? "-" : "na") : String(Math.round(base[t] * (1 + types.indexOf(ft) * 0.25) * (1 + k * 0.01))) });
+  }
+  return { records: recs, fields: ["quarter", "town", "flat_type", "price"], total: recs.length };
+};
+test("HDB median-by-town shape: one flat type, median across towns, slice named", () => {
+  const data = hdbMedian();
+  const s = summarize(data, { prefer: /4.?room/i });
+  assert.equal(s.seriesName, "4-ROOM · median across 3 towns");
+  assert.equal(s.points.length, 28);
+  // Independent median for 2018 Q1, 4-ROOM.
+  const v = data.records.filter((r) => r.quarter === "2018-Q1" && r.flat_type === "4-ROOM").map((r) => +r.price).sort((a, b) => a - b);
+  assert.equal(s.points[0].y, v[1]);
+  assert.match(caption(s, "auto").text, /^Up \d+%, 2018 to 2024 \(yearly average\)$/);
+});
+test("HDB shape without a hint skips mostly-blank flat types; national row wins over a median", () => {
+  const s = summarize(hdbMedian());
+  assert.notEqual(s.seriesName.split(" · ")[0], "1-ROOM");
+  assert.notEqual(s.seriesName.split(" · ")[0], "2-ROOM");
+  const n = summarize(hdbMedian({ national: true }), { prefer: /4.?room/i });
+  assert.equal(n.seriesName, "4-ROOM · SINGAPORE");
+});
+test("transaction-level rows are not described as a median across towns", () => {
+  const s = summarize(fx("rows-d_fx_resale_monthly.json"));
+  assert.equal(s.seriesName, "3 ROOM");
+});
+test("units from labels are shortened (°C, mm, % of GDP) and kept out of rates' change captions", async () => {
+  const { normUnit, fmtVal } = await import("../src/insights.js");
+  assert.equal(normUnit("Degree Celsius"), "°C");
+  assert.equal(normUnit("% Of GDP"), "% of GDP");
+  assert.equal(normUnit("Millimetre"), "mm");
+  assert.equal(fmtVal(34.4, "°C", 1), "34.4°C");
+  assert.equal(fmtVal(765.9, "mm", 1), "765.9 mm");
+  assert.equal(fmtVal(1, "% of GDP", 1), "1.0% of GDP");
+  assert.equal(fmtVal(420000, "S$", 0), "S$420,000");
+  const recs = []; for (let y = 1990; y <= 2000; y++) recs.push({ year: String(y), DataSeries: "x", v: "1" });
+  const s = summarize({ records: [1990, 1991, 1992].map((y, i) => ({ year: String(y), level_1: "Air Temperature Means Daily Maximum (Degree Celsius)", value: String(31 + i * 0.1) })).concat(
+    [1990, 1991, 1992].map((y) => ({ year: String(y), level_1: "Total Rainfall (Millimetre)", value: "2100" }))), fields: ["year", "level_1", "value"], total: 6 }, { prefer: /temperature/i });
+  assert.equal(s.unit, "°C");
+  assert.equal(caption(s, "auto").text, "Peak: 1992 (31.2°C)");
 });

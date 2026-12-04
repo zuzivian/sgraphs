@@ -1,6 +1,10 @@
 // Pure, tested helpers that turn loaded rows into a featured-card summary and a factual caption.
 // Rule: a caption only states something the plotted numbers show; when in doubt, say less.
-import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, formatNumber, pickHeadline } from "./parse.js";
+import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, formatNumber, pickHeadline, toNumber, parsePeriod, sourceDecimals } from "./parse.js";
+
+const NATIONAL = /^(all|total|overall|singapore|whole of singapore|national)\b/i;
+const ESTIMATE = /\b(budget|estimates?|estimated|revised|preliminary|provisional|forecast|projected)\b/i;
+const plural = (w) => (/(s|x|ch|sh)$/.test(w) ? w + "es" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s");
 
 
 /**
@@ -8,7 +12,7 @@ import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, fo
  * Returns null when the data can't honestly be summarised (no chartable spec, nothing plotted,
  * or only part of the dataset was loaded).
  */
-export function summarize({ records, fields, total }, { maxPoints = 120, maxBars = 12, prefer } = {}) {
+export function summarize({ records, fields, total }, { maxPoints = 120, maxBars = 12, prefer, unit: unitHint } = {}) {
   if (!records?.length || !fields?.length) return null;
   if (Number.isFinite(total) && total > records.length) return null; // partial data: no claims
   let recs = records, flds = fields, labelField = null;
@@ -18,18 +22,59 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
   if (!spec) return null;
 
   // One series per card. Measure columns are already narrowed to one value by inferSpec
-  // (never sum births with fertility rates); a remaining split picks its headline row
-  // ("Total", "All …"), a preferred match, or the first one seen.
+  // (never sum births with fertility rates). A remaining split picks, in order: a preferred
+  // match, a headline row ("Total", "All …"), then the first one seen, but skipping slices that
+  // are mostly blank (HDB medians are "-"/"na" for small flat types in most quarters).
   const picked = (spec.filters || []).map((f) => f.value);
+  // Which column to slice? A hint (prefer) picks the column whose values it matches; a column
+  // with a national row ("Singapore", "All") is better summarised by that row, so slice the other.
+  const catCols = flds.filter((f) => f !== spec.x && f !== spec.y && !(spec.filters || []).some((m) => m.col === f) &&
+    recs.every((r) => toNumber(r[f]) == null) && new Set(recs.map((r) => r[f])).size > 1);
+  const byPrefer = prefer && catCols.find((c) => recs.some((r) => prefer.test(String(r[c] ?? ""))));
+  const withNational = catCols.find((c) => recs.some((r) => NATIONAL.test(String(r[c] ?? "").trim())));
+  if (byPrefer) spec.series = byPrefer;
+  else if (spec.series && spec.series === withNational) spec.series = catCols.find((c) => c !== withNational) || spec.series;
   if (spec.series) {
-    const names = [];
-    for (const r of recs) { const n = String(r[spec.series] ?? ""); if (!names.includes(n)) names.push(n); }
-    const name = pickHeadline(names, prefer);
+    const counts = new Map();
+    for (const r of recs) {
+      const n = String(r[spec.series] ?? "");
+      counts.set(n, (counts.get(n) || 0) + (toNumber(r[spec.y]) != null ? 1 : 0));
+    }
+    const names = [...counts.keys()];
+    const most = Math.max(...counts.values());
+    const usable = names.filter((n) => counts.get(n) >= most * 0.5);
+    const name = pickHeadline(usable, prefer) ?? pickHeadline(names, prefer);
     recs = recs.filter((r) => String(r[spec.series] ?? "") === name);
     picked.push(name);
     spec.series = "";
   }
+  // Still several rows per period (e.g. one per town)? Use a national row if the table has one,
+  // otherwise the median across them, and say so on the card.
+  const xk = (r) => (spec.xKind === "time" ? parsePeriod(r[spec.x])?.t : String(r[spec.x] ?? ""));
+  const perX = new Map();
+  for (const r of recs) { const k = xk(r); if (k != null) perX.set(k, (perX.get(k) || 0) + 1); }
+  if ([...perX.values()].some((n) => n > 1)) {
+    // Only for aggregate tables: exactly one row per (period, value) of the column, e.g. one median
+    // per town per quarter. Raw transaction rows are left to the spec's own aggregation.
+    const dim = flds.find((f) => {
+      if (f === spec.x || f === spec.y || (spec.filters || []).some((m) => m.col === f)) return false;
+      if (new Set(recs.map((r) => r[f])).size < 2 || !recs.every((r) => toNumber(r[f]) == null)) return false;
+      return new Set(recs.map((r) => `${xk(r)}|${r[f]}`)).size === recs.length;
+    });
+    if (dim) {
+      const vals = [...new Set(recs.map((r) => String(r[dim] ?? "")))];
+      const nat = vals.find((v) => NATIONAL.test(v.trim()));
+      if (nat) { recs = recs.filter((r) => String(r[dim] ?? "") === nat); picked.push(nat); }
+      else { spec.agg = "median"; picked.push(`median across ${vals.length} ${plural(humanize(dim).toLowerCase())}`); }
+    }
+  }
   const seriesName = picked.join(" · ");
+  // Is the latest period flagged as an estimate anywhere in its rows?
+  const lastKey = [...perX.keys()].sort((a, b) => (a > b ? 1 : -1)).pop();
+  const lastRows = recs.filter((r) => xk(r) === lastKey);
+  const estimate = spec.xKind === "time" && lastRows.some((r) => flds.some((f) => f !== spec.y && ESTIMATE.test(String(r[f] ?? ""))))
+    ? (lastRows.map((r) => flds.map((f) => String(r[f] ?? "").match(ESTIMATE)?.[1]).find(Boolean)).find(Boolean) || "estimate").toLowerCase()
+    : "";
   const built = buildSeries(recs, spec, { maxSeries: 1, maxCategories: maxBars });
   const s = built.series[0];
   if (!s || s.points.length < 2) return null;
@@ -44,7 +89,9 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
     yLabel: wide ? humanize(labelField) : humanize(spec.y),
     y: spec.y,
     agg: spec.agg,
-    unit: guessUnit(seriesName) || (wide ? "" : guessUnit(spec.y)),
+    unit: normUnit(unitHint || guessUnit(seriesName) || (wide ? "" : guessUnit(spec.y))),
+    decimals: sourceDecimals(recs, spec.y),
+    estimate,
     seriesName,
     categories: built.kind === "category" ? s.points.length : undefined,
     annual,
@@ -101,8 +148,27 @@ export function extreme(points, which = "max") {
   return points.reduce((best, p) => (which === "max" ? p.y > best.y : p.y < best.y) ? p : best);
 }
 const fmtPct = (p) => { const a = Math.abs(p); return a >= 10 ? Math.round(a).toString() : a.toFixed(1).replace(/\.0$/, ""); };
-const fmtVal = (v, unit) => (unit === "%" ? `${formatNumber(v)}%` : unit === "S$" ? `S$${formatNumber(v)}` : formatNumber(v));
-const RATE = /(rate|percent|pct|ratio|temperature|humidity|%)/i;
+/** Map unit words from labels ("Degree Celsius", "% Of GDP") to short display units. */
+export function normUnit(u) {
+  const t = String(u || "").trim();
+  if (!t) return "";
+  if (/^(%|per ?cent|percent)$/i.test(t)) return "%";
+  if (/^%\s*of\s*gdp$/i.test(t)) return "% of GDP";
+  if (/degree(s)? ?c(elsius)?/i.test(t)) return "°C";
+  if (/^(mm|millimetres?|millimeters?)$/i.test(t)) return "mm";
+  if (/^(hours?|hrs?)$/i.test(t)) return "h";
+  return t === "S$" ? "S$" : t.length <= 12 ? t : "";
+}
+/** Values keep the precision the source publishes for small numbers ("1.0", not "1"). */
+export function fmtVal(v, unit, decimals = 0) {
+  const n = Math.abs(v) < 1000 && decimals > 0
+    ? v.toLocaleString("en-SG", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    : formatNumber(v);
+  if (unit === "S$") return `S$${n}`;
+  if (unit === "°C" || unit.startsWith("%")) return `${n}${unit}`;
+  return unit ? `${n} ${unit}` : n;
+}
+const RATE = /(rate|percent|pct|ratio|temperature|humidity|%|gdp)/i;
 
 /**
  * Pick and render one caption. kind: auto | change | peak | low | latest | top.
@@ -115,7 +181,7 @@ export function caption(summary, kind = "auto") {
     if (kind !== "auto" && kind !== "top") return null;
     const top = extreme(points, "max");
     const n = summary.categories ?? points.length;
-    return { kind: "top", text: `Highest of ${n} by ${summary.xLabel.toLowerCase()}: ${top.label} (${fmtVal(top.y, unit)})` };
+    return { kind: "top", text: `Highest of ${n} by ${summary.xLabel.toLowerCase()}: ${top.label} (${fmtVal(top.y, unit, summary.decimals)})` };
   }
   const subAnnual = ["month", "quarter", "half"].includes(summary.grain);
   if (kind === "auto") {
@@ -138,9 +204,13 @@ export function caption(summary, kind = "auto") {
       if (Math.abs(ch.pct) < 0.5) return { kind, text: `Little changed since ${ch.from.label}` };
       return { kind, text: `${ch.pct > 0 ? "Up" : "Down"} ${fmtPct(ch.pct)}% since ${ch.from.label}` };
     }
-    case "peak": { const p = extreme(points, "max"); return { kind, text: `Peak: ${p.label} (${fmtVal(p.y, unit)})` }; }
-    case "low": { const p = extreme(points, "min"); return { kind, text: `Low: ${p.label} (${fmtVal(p.y, unit)})` }; }
-    case "latest": { const p = points[points.length - 1]; return { kind, text: `Latest: ${p.label} · ${fmtVal(p.y, unit)}` }; }
+    case "peak": { const p = extreme(points, "max"); return { kind, text: `Peak: ${p.label} (${fmtVal(p.y, unit, summary.decimals)})` }; }
+    case "low": { const p = extreme(points, "min"); return { kind, text: `Low: ${p.label} (${fmtVal(p.y, unit, summary.decimals)})` }; }
+    case "latest": {
+      const p = points[points.length - 1];
+      // Say so when the source marks the latest period as a budget/estimate/preliminary figure.
+      return { kind, text: `Latest: ${p.label}${summary.estimate ? ` (${summary.estimate})` : ""} · ${fmtVal(p.y, unit, summary.decimals)}` };
+    }
     default: return null;
   }
 }

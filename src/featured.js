@@ -5,6 +5,7 @@
 // so bigger tables are fine there. `caption` is a hint; "auto" picks a safe one.
 // `prefer` (optional) names the measure/series a card should show when a table stacks several,
 // e.g. live-births rather than fertility rates; it is matched against the row labels.
+// `unit` (optional) is shown after values when the labels don't carry one (e.g. "% of GDP").
 export const TOPICS = [
   { key: "housing", label: "Housing", blurb: "Prices, rents and the resale market" },
   { key: "climate", label: "Climate", blurb: "Rain, heat and sunshine at Changi" },
@@ -15,8 +16,8 @@ export const TOPICS = [
 
 export const FEATURED = [
   { id: "d_14f63e595975691e7c24a27ae4c07c79", topic: "housing", title: "HDB resale price index", caption: "change" },
-  { id: "d_b51323a474ba789fb4cc3db58a3116d4", topic: "housing", title: "Median resale prices by town", caption: "auto" },
-  { id: "d_23000a00c52996c55106084ed0339566", topic: "housing", title: "Median rent by town", caption: "auto" },
+  { id: "d_b51323a474ba789fb4cc3db58a3116d4", topic: "housing", title: "Median resale prices by town", caption: "auto", prefer: /4.?room/i, unit: "S$" },
+  { id: "d_23000a00c52996c55106084ed0339566", topic: "housing", title: "Median rent by town", caption: "auto", prefer: /4.?room/i, unit: "S$" },
 
   { id: "d_b16d06b83473fdfcc92ed9d37b66ba58", topic: "climate", title: "Monthly rainfall at Changi", caption: "peak" },
   { id: "d_134857f63c76d227b6fa045f31ce59c1", topic: "climate", title: "Rain days per month", caption: "peak" },
@@ -33,5 +34,5 @@ export const FEATURED = [
   { id: "d_87d4a928fbaf172af7cdd8d4254218aa", topic: "economy", title: "International visitor arrivals", caption: "low" },
   { id: "d_d51bb6d1c330bf86d65de412a1daf86a", topic: "economy", title: "Visitor arrivals by air, by residence", caption: "auto" },
   { id: "d_b0da22a41f952764376a2b7b5b0f2533", topic: "economy", title: "Unemployment rate (quarterly)", caption: "peak" },
-  { id: "d_9c0e02a3653b6b73cd3b7b6ec4263f71", topic: "economy", title: "Government fiscal position (% of GDP)", caption: "latest", prefer: /overall fiscal/i },
+  { id: "d_9c0e02a3653b6b73cd3b7b6ec4263f71", topic: "economy", title: "Government fiscal position (% of GDP)", caption: "latest", prefer: /overall fiscal/i, unit: "% of GDP" },
 ];
