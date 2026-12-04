@@ -205,3 +205,13 @@ test("catalogue entries carry a deprecated flag only when the API says so", () =
   assert.equal(datasets[0].deprecated, true);
   assert.equal("deprecated" in datasets[1], false);
 });
+
+test("niceTicks always covers the maximum (no line above the top gridline)", () => {
+  const t = niceTicks(32975, 61775, 5);
+  assert.ok(t.at(-1) >= 61775, t.join(","));
+  assert.ok(t[0] <= 32975);
+  for (const [lo, hi] of [[0, 97], [0.1, 0.9], [-3, 7], [1e6, 1.04e6], [5, 5]]) {
+    const u = niceTicks(lo, hi, 5);
+    assert.ok(u[0] <= lo && u.at(-1) >= hi, `${lo}..${hi}: ${u}`);
+  }
+});

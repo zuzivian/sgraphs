@@ -113,7 +113,19 @@ if (!process.env.SKIP_SMOKE) {
   }
 }
 
-// ---------- 3. precompute featured cards (one request each) ----------
+// ---------- 3. precompute featured cards from FULL tables (paged, capped) ----------
+const CARD_MAX_ROWS = 50000;
+async function fetchAllRows(id) {
+  const records = []; let fields = [], total = 0;
+  for (let offset = 0; offset < CARD_MAX_ROWS; offset += 2500) {
+    const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=2500&offset=${offset}`));
+    if (!fields.length) fields = page.fields;
+    total = page.total;
+    records.push(...page.records);
+    if (page.records.length < 2500 || records.length >= total) break;
+  }
+  return { records, fields, total };
+}
 if (!process.env.SKIP_FEATURED) {
   console.log("\n--- featured cards ---");
   const cards = {};
@@ -126,13 +138,18 @@ if (!process.env.SKIP_FEATURED) {
       // Deprecated datasets never get a featured card.
       const meta = parseDatasetMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(f.id)}/metadata`), f.id);
       if (meta?.deprecated) { cards[f.id] = null; failsInARow = 0; console.log(`HIDE ${f.id} ${f.title}: deprecated on data.gov.sg`); continue; }
-      const rows = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(f.id)}&limit=2500`));
-      const s = summarize(rows);
+      const rows = await fetchAllRows(f.id);
+      const s = summarize(rows, { prefer: f.prefer });
+      const w = detectWide(rows.fields);
+      const shaped = w ? { records: wideToLong(rows.records, w), fields: ["period", "series", "value"] } : rows;
+      const spec = inferSpec(shaped.records, shaped.fields, { prefer: f.prefer });
       const cap = s && (caption(s, f.caption) || caption(s, "auto"));
       cards[f.id] = s && cap ? s : null;
       if (cards[f.id]) ok++;
       failsInARow = 0;
-      console.log(`${cards[f.id] ? "OK  " : "HIDE"} ${f.id} ${f.title}: ${s ? `${s.kind}, ${s.points.length} pts, series="${s.seriesName}" -> "${cap?.text}"` : `not summarisable (${rows.records.length}/${rows.total} rows, fields=${rows.fields.join(",")})`}`);
+      const why = rows.total > rows.records.length ? `only ${rows.records.length} of ${rows.total} rows (over the ${CARD_MAX_ROWS} cap)` : "no chartable numeric series";
+      console.log(`${cards[f.id] ? "OK  " : "HIDE"} ${f.id} ${f.title}: ${s ? `${s.kind}, ${s.points.length} pts, series="${s.seriesName}" -> "${cap?.text}"` : `not summarisable: ${why}`}`);
+      console.log(`     rows=${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}] ${w ? "(wide->long) " : ""}x=${spec?.x} y=${spec?.y} measures=${JSON.stringify((spec?.filters || []).map((m) => `${m.col}=${m.value} (of ${m.values.length})`))}`);
     } catch (e) {
       failsInARow++;
       console.log(`SKIP ${f.id} ${f.title}: ${e.message} (card will load lazily at runtime)`);

@@ -356,13 +356,21 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   const cmp = spec.xKind === "time" && numericCols.includes(p.get("cmp")) && p.get("cmp") !== spec.y ? p.get("cmp") : "";
   const idx = spec.xKind === "time" && (Boolean(cmp) || p.get("idx") === "1");
   if (cmp) spec.series = "";
+  // Measure columns (tables that stack several measures): one value each, switchable, in the URL.
+  spec.filters = (spec.filters || []).map((f, i) => {
+    const v = p.get(`m${i}`);
+    return { ...f, value: v != null && f.values.includes(v) ? v : f.value };
+  });
+  const filterCols = new Set(spec.filters.map((f) => f.col));
+  if (filterCols.has(spec.series)) spec.series = "";
 
   const label = (id) => (wide && id === "series" ? humanize(wide.labelField) : humanize(id));
   const opt = (id, cur) => `<option value="${esc(id)}"${id === cur ? " selected" : ""}>${esc(label(id))}</option>`;
   $("#controls").innerHTML = !numericCols.length ? "" : `
+    ${spec.filters.map((f, i) => `<div class="field wide-field"><label for="c-m${i}">${esc(label(f.col) === "Level 1" || /^level_\d+$/i.test(f.col) ? "Measure" : label(f.col))}</label><select id="c-m${i}">${f.values.map((v) => `<option value="${esc(v)}"${v === f.value ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></div>`).join("")}
     <div class="field"><label for="c-y">Value</label><select id="c-y">${numericCols.map((c) => opt(c, spec.y)).join("")}</select></div>
     <div class="field"><label for="c-x">Across</label><select id="c-x">${[...timeCols, ...catCols].filter((c, i, a) => a.indexOf(c) === i && c !== spec.y).map((c) => opt(c, spec.x)).join("")}</select></div>
-    ${spec.xKind === "time" ? `<div class="field"><label for="c-s">Split by</label><select id="c-s"${cmp ? " disabled" : ""}><option value="">None</option>${catCols.filter((c) => c !== spec.x).map((c) => opt(c, spec.series)).join("")}</select></div>` : ""}
+    ${spec.xKind === "time" ? `<div class="field"><label for="c-s">Split by</label><select id="c-s"${cmp ? " disabled" : ""}><option value="">None</option>${catCols.filter((c) => c !== spec.x && !filterCols.has(c)).map((c) => opt(c, spec.series)).join("")}</select></div>` : ""}
     <div class="field"><label for="c-agg">Combine rows</label><select id="c-agg">${[["sum", "Sum"], ["mean", "Average"], ["count", "Count rows"]].map(([v, t]) => `<option value="${v}"${v === spec.agg ? " selected" : ""}>${t}</option>`).join("")}</select></div>
     ${spec.xKind === "time" && numericCols.length > 1 ? `<div class="field"><label for="c-cmp">Compare with</label><select id="c-cmp"><option value="">None</option>${numericCols.filter((c) => c !== spec.y).map((c) => opt(c, cmp)).join("")}</select></div>` : ""}
     ${spec.xKind === "time" ? `<div class="field check"><label><input type="checkbox" id="c-idx"${idx ? " checked" : ""}${cmp ? " disabled" : ""}> Index (first = 100)</label></div>` : ""}
@@ -373,6 +381,7 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   $("#c-s")?.addEventListener("change", (e) => update("s", e.target.value || ""));
   $("#c-agg")?.addEventListener("change", (e) => update("agg", e.target.value));
   $("#c-cmp")?.addEventListener("change", (e) => update("cmp", e.target.value));
+  spec.filters.forEach((f, i) => $(`#c-m${i}`)?.addEventListener("change", (e) => update(`m${i}`, e.target.value)));
   $("#c-idx")?.addEventListener("change", (e) => update("idx", e.target.checked ? "1" : ""));
   document.querySelectorAll("input[name=c-type]").forEach((i) => i.addEventListener("change", (e) => update("type", e.target.value)));
   if (p.has("s") && !spec.series) { /* explicit none */ }
@@ -401,7 +410,8 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
 
   const unit = idx ? "" : guessUnit(spec.y);
   const aggNote = spec.agg === "mean" ? " (average)" : spec.agg === "count" ? " (rows)" : "";
-  const yLabel = idx ? `Index, first value = 100${cmp ? "" : ` · ${label(spec.y)}${aggNote}`}` : label(spec.y) + aggNote;
+  const measure = spec.filters.map((f) => f.value).join(" · ");
+  const yLabel = idx ? `Index, first value = 100${cmp ? "" : ` · ${measure || label(spec.y)}${aggNote}`}` : (measure ? `${measure}${aggNote}` : label(spec.y) + aggNote);
   const xLabel = label(spec.x);
   const describe = built.kind === "time"
     ? `${spec.type === "bar" ? "Column" : "Line"} chart of ${yLabel} by ${xLabel}, ${built.series[0].points[0].label} to ${built.series[0].points.at(-1).label}${built.series.length > 1 ? `, ${built.series.length} series split by ${label(spec.series)}` : ""}.`
@@ -421,6 +431,7 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   if (built.foldedSeries > 0) notes.push(`${built.foldedSeries} smaller series hidden; showing the ${built.series.length} largest.`);
   if (built.truncated) notes.push("Showing the 20 largest categories.");
   if (wide) notes.push("This table lists periods as columns; it has been reshaped to chart over time.");
+  for (const f of spec.filters) notes.push(`This table stacks ${f.values.length} different measures in one column; showing “${f.value}”. Pick another under ${/^level_\d+$/i.test(f.col) ? "Measure" : label(f.col)}.`);
   if (cmp) notes.push(`Comparing ${label(spec.y)} with ${label(cmp)}: both are indexed so different units share one axis.`);
   if (indexDropped) notes.push(`${indexDropped} series without a positive starting value can't be indexed and are hidden.`);
   $("#note").textContent = notes.join(" ");

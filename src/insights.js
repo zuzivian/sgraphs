@@ -1,36 +1,41 @@
 // Pure, tested helpers that turn loaded rows into a featured-card summary and a factual caption.
 // Rule: a caption only states something the plotted numbers show; when in doubt, say less.
-import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, formatNumber } from "./parse.js";
+import { inferSpec, buildSeries, detectWide, wideToLong, guessUnit, humanize, formatNumber, pickHeadline } from "./parse.js";
 
-const HEADLINE = /^(total|all|overall)\b/i;
 
 /**
  * Build a compact card summary from parsed rows ({records, fields, total}).
  * Returns null when the data can't honestly be summarised (no chartable spec, nothing plotted,
  * or only part of the dataset was loaded).
  */
-export function summarize({ records, fields, total }, { maxPoints = 120, maxBars = 12 } = {}) {
+export function summarize({ records, fields, total }, { maxPoints = 120, maxBars = 12, prefer } = {}) {
   if (!records?.length || !fields?.length) return null;
   if (Number.isFinite(total) && total > records.length) return null; // partial data: no claims
   let recs = records, flds = fields, labelField = null;
   const wide = detectWide(fields);
   if (wide) { recs = wideToLong(records, wide); flds = ["period", "series", "value"]; labelField = wide.labelField; }
-  const spec = inferSpec(recs, flds);
+  const spec = inferSpec(recs, flds, { prefer });
   if (!spec) return null;
 
-  // One series per card: a headline row ("Total", "All …") if present, else the first one seen.
-  let seriesName = "";
+  // One series per card. Measure columns are already narrowed to one value by inferSpec
+  // (never sum births with fertility rates); a remaining split picks its headline row
+  // ("Total", "All …"), a preferred match, or the first one seen.
+  const picked = (spec.filters || []).map((f) => f.value);
   if (spec.series) {
     const names = [];
     for (const r of recs) { const n = String(r[spec.series] ?? ""); if (!names.includes(n)) names.push(n); }
-    seriesName = names.find((n) => HEADLINE.test(n.trim())) ?? names[0];
-    recs = recs.filter((r) => String(r[spec.series] ?? "") === seriesName);
+    const name = pickHeadline(names, prefer);
+    recs = recs.filter((r) => String(r[spec.series] ?? "") === name);
+    picked.push(name);
     spec.series = "";
   }
+  const seriesName = picked.join(" · ");
   const built = buildSeries(recs, spec, { maxSeries: 1, maxCategories: maxBars });
   const s = built.series[0];
   if (!s || s.points.length < 2) return null;
   let points = s.points.map((p) => ({ x: p.x, label: p.label, y: p.y }));
+  // Yearly comparison needs every point, so compute it before thinning the sparkline.
+  const annual = built.kind === "time" ? annualChange(points, built.grain) : null;
   if (points.length > maxPoints) points = downsample(points, maxPoints);
   return {
     kind: built.kind,
@@ -39,9 +44,10 @@ export function summarize({ records, fields, total }, { maxPoints = 120, maxBars
     yLabel: wide ? humanize(labelField) : humanize(spec.y),
     y: spec.y,
     agg: spec.agg,
-    unit: wide ? guessUnit(seriesName) : guessUnit(spec.y),
-    seriesName: wide || seriesName ? String(seriesName) : "",
+    unit: guessUnit(seriesName) || (wide ? "" : guessUnit(spec.y)),
+    seriesName,
     categories: built.kind === "category" ? s.points.length : undefined,
+    annual,
     points,
   };
 }
@@ -59,6 +65,29 @@ export function downsample(points, n) {
 }
 
 // ---------- caption maths ----------
+
+/**
+ * For sub-annual series (monthly, quarterly, ...), first vs last month is mostly season.
+ * Compare the mean of the first and last COMPLETE calendar years instead.
+ * Returns { pct, fromYear, toYear } or null if there aren't two complete years.
+ */
+export function annualChange(points, grain) {
+  const per = { month: 12, quarter: 4, half: 2 }[grain];
+  if (!per) return null;
+  const years = new Map();
+  for (const p of points) {
+    const y = new Date(p.x).getUTCFullYear();
+    if (!years.has(y)) years.set(y, []);
+    years.get(y).push(p.y);
+  }
+  const full = [...years.entries()].filter(([, v]) => v.length === per).sort((a, b) => a[0] - b[0]);
+  if (full.length < 2) return null;
+  const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+  const [y0, v0] = full[0], [y1, v1] = full[full.length - 1];
+  const a = mean(v0), b = mean(v1);
+  if (!(a > 0)) return null;
+  return { pct: ((b - a) / a) * 100, fromYear: y0, toYear: y1 };
+}
 
 /** Percentage change from the first to the last point; null on a zero/negative base. */
 export function pctChange(points) {
@@ -88,14 +117,22 @@ export function caption(summary, kind = "auto") {
     const n = summary.categories ?? points.length;
     return { kind: "top", text: `Highest of ${n} by ${summary.xLabel.toLowerCase()}: ${top.label} (${fmtVal(top.y, unit)})` };
   }
+  const subAnnual = ["month", "quarter", "half"].includes(summary.grain);
   if (kind === "auto") {
-    const ch = pctChange(points);
+    const ch = subAnnual ? summary.annual ?? annualChange(points, summary.grain) : pctChange(points);
     // "% change" of a rate or a temperature reads badly; describe its peak instead. Indices are fine.
     const rateLike = unit === "%" || RATE.test(`${summary.y} ${summary.seriesName}`);
     kind = !rateLike && ch && Math.abs(ch.pct) >= 1 ? "change" : "peak";
   }
   switch (kind) {
     case "change": {
+      if (subAnnual) {
+        // summary.annual was computed from every point before the sparkline was thinned.
+        const ch = summary.annual ?? annualChange(points, summary.grain);
+        if (!ch) return null;
+        if (Math.abs(ch.pct) < 0.5) return { kind, text: `Little changed, ${ch.fromYear} to ${ch.toYear} (yearly average)` };
+        return { kind, text: `${ch.pct > 0 ? "Up" : "Down"} ${fmtPct(ch.pct)}%, ${ch.fromYear} to ${ch.toYear} (yearly average)` };
+      }
       const ch = pctChange(points);
       if (!ch) return null;
       if (Math.abs(ch.pct) < 0.5) return { kind, text: `Little changed since ${ch.from.label}` };

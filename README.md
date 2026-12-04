@@ -81,6 +81,21 @@ Dataset metadata includes `managedBy`, `coverageStart`, `coverageEnd`, `datasetS
 `isDeprecated`. Deprecated datasets are left out of featured cards and default search; a
 "Show them" link brings them back, and their pages carry a note.
 
+**Tables that stack measures.** Many statistics tables put several different measures in one
+column, for example `year | level_1 | value` with live-births, crude birth rate and fertility rate
+together. Adding them up would be meaningless, so a column is treated as a **measure** column when
+there are several rows per period and any of these holds:
+- its name is a SingStat-style label column (`level_1`, `DataSeries`, …);
+- its labels carry different units;
+- its categories' typical values differ by 5× or more.
+
+Charts and cards then show one measure at a time. The dataset page gets a **Measure** selector
+(saved in the URL as `m0=`), and each featured card names the measure it describes.
+`prefer` hints in `src/featured.js` pick the intended one (e.g. live-births).
+
+**Seasonal captions.** For monthly or quarterly data, "change" compares the averages of the first and
+last complete calendar years, not one month against another.
+
 ## For researchers
 
 Every dataset page shows:

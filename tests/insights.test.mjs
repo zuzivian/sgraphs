@@ -45,13 +45,14 @@ test("summarize long monthly data: picks one series, averages, captions", () => 
   assert.equal(s.seriesName, "3 ROOM", "no headline row -> first series seen");
   assert.equal(s.points.length, 94);
   assert.equal(s.points[0].label, "Jan 2019");
+  // Monthly data: change compares the mean of the first and last COMPLETE years (2019, 2025),
+  // not Jan 2019 vs Oct 2026. Check against an independent computation.
   const c = caption(s, "change");
-  assert.match(c.text, /^Up \d+% since Jan 2019$/);
-  // Check the maths against an independent computation of the same mean.
   const recs = fx("rows-d_fx_resale_monthly.json").records.filter((r) => r.flat_type === "3 ROOM");
-  const mean = (m) => { const v = recs.filter((r) => r.month === m).map((r) => +r.resale_price); return v.reduce((a, b) => a + b) / v.length; };
-  const expected = Math.round(((mean("2026-10") - mean("2019-01")) / mean("2019-01")) * 100);
-  assert.equal(c.text, `Up ${expected}% since Jan 2019`);
+  const monthMean = (m) => { const v = recs.filter((r) => r.month === m).map((r) => +r.resale_price); return v.reduce((a, b) => a + b) / v.length; };
+  const yearMean = (y) => { const ms = Array.from({ length: 12 }, (_, i) => monthMean(`${y}-${String(i + 1).padStart(2, "0")}`)); return ms.reduce((a, b) => a + b) / 12; };
+  const expected = Math.round(((yearMean(2025) - yearMean(2019)) / yearMean(2019)) * 100);
+  assert.equal(c.text, `Up ${expected}%, 2019 to 2025 (yearly average)`);
 });
 test("summarize wide SingStat-style table: headline row preferred", () => {
   const s = summarize(fx("rows-d_fx_cpi_wide.json"));
@@ -91,4 +92,81 @@ test("featured list is well-formed", () => {
     assert.ok(["auto", "change", "peak", "low", "latest", "top"].includes(f.caption));
   }
   for (const t of TOPICS) assert.ok(FEATURED.some((f) => f.topic === t.key), "empty shelf " + t.key);
+});
+
+// ---- fixes for captions seen on the first live deploy (Dec 2026) ----
+const yearsLong = (from, to, rows) => {
+  const out = [];
+  for (let y = from; y <= to; y++) for (const [label, f] of rows) out.push({ year: String(y), level_1: label, value: String(f(y - from)) });
+  return out;
+};
+const longRows = (records) => ({ records, fields: ["year", "level_1", "value"], total: records.length });
+
+test("fix 1: stacked measures are never summed (ridership-style long table)", () => {
+  // Real tables stack very different measures; adding them made "Up 47697%".
+  const data = longRows(yearsLong(1990, 2024, [
+    ["Average Daily Ridership - MRT", (i) => 600 + i * 60],
+    ["Average Daily Ridership - Bus", (i) => 3000 + i * 20],
+    ["Number Of Bus Services", (i) => 200 + i],
+    ["Rail Network Length (Kilometre)", (i) => (i > 20 ? 1e6 : 67 + i * 5)],
+  ]));
+  const s = summarize(data);
+  assert.equal(s.seriesName, "Average Daily Ridership - MRT", "first measure, no summing");
+  const mrt = data.records.filter((r) => r.level_1 === s.seriesName);
+  const pct = Math.round(((+mrt.at(-1).value - +mrt[0].value) / +mrt[0].value) * 100);
+  assert.equal(caption(s, "auto").text, `Up ${pct}% since 1990`);
+  assert.ok(pct < 1000);
+});
+test("fix 1b: prefer hint picks the intended measure; headline label wins by default", () => {
+  const data = longRows(yearsLong(2000, 2010, [["Bus", (i) => 10 + i], ["Total", (i) => 100 + i], ["MRT", (i) => 50 + i]]));
+  assert.equal(summarize(data).seriesName, "Total");
+  assert.equal(summarize(data, { prefer: /mrt/i }).seriesName, "MRT");
+});
+test("fix 2: seasonal monthly series compare complete years, not first vs last month", () => {
+  // Rainfall-like: big seasonal swing, flat across years. Jan 1975 (wet) vs Oct 2025 (dry) read "Down 62%".
+  const recs = [];
+  for (let y = 1975; y <= 2025; y++) for (let m = 1; m <= 12; m++) {
+    if (y === 2025 && m > 10) break;
+    recs.push({ month: `${y}-${String(m).padStart(2, "0")}`, total_rainfall: String(m === 1 ? 260 : m === 10 ? 100 : 160) });
+  }
+  const s = summarize({ records: recs, fields: ["month", "total_rainfall"], total: recs.length });
+  assert.equal(s.annual.fromYear, 1975); assert.equal(s.annual.toYear, 2024, "2025 is incomplete");
+  assert.equal(caption(s, "change").text, "Little changed, 1975 to 2024 (yearly average)");
+  assert.equal(caption(s, "auto").kind, "peak", "flat across years -> auto describes the peak instead");
+  assert.ok(s.points.length <= 120, "sparkline still thinned");
+});
+test("fix 2b: fewer than two complete years -> no change caption (auto falls back to peak)", () => {
+  const recs = ["2024-11", "2024-12", "2025-01", "2025-02"].map((m, i) => ({ month: m, v: String(10 + i) }));
+  const s = summarize({ records: recs, fields: ["month", "v"], total: 4 });
+  assert.equal(caption(s, "change"), null);
+  assert.equal(caption(s).kind, "peak");
+});
+test("fix 3: fiscal-position style table reads one line, not the sum of all % lines", () => {
+  const data = longRows(yearsLong(2015, 2024, [
+    ["Operating Revenue (% Of GDP)", () => 16.2], ["Total Expenditure (% Of GDP)", () => 17.9],
+    ["Overall Fiscal Position (% Of GDP)", (i) => (i % 2 ? -1.2 : 0.8)], ["Net Investment Returns Contribution (% Of GDP)", () => 3.4]]));
+  const s = summarize(data, { prefer: /overall fiscal/i });
+  assert.equal(s.seriesName, "Overall Fiscal Position (% Of GDP)");
+  assert.equal(caption(s, "latest").text, "Latest: 2024 · -1.2");
+  // Without a hint the default is still a single named line, never a sum (old bug: 74.4).
+  const d = summarize(data);
+  assert.equal(d.seriesName, "Total Expenditure (% Of GDP)", "a 'Total …' label is the default headline");
+  assert.equal(caption(d, "latest").text, "Latest: 2024 · 17.9");
+});
+test("fix 4: births table picks live-births, not births + rates added together", () => {
+  const data = longRows(yearsLong(1960, 2024, [
+    ["Total Live-Births", (i) => 61775 - i * 450], ["Crude Birth Rate (Per 1,000 Residents)", (i) => 37.5 - i * 0.45],
+    ["Total Fertility Rate (Per Female)", (i) => 5.76 - i * 0.075]]));
+  const s = summarize(data, { prefer: /live-?births/i });
+  assert.equal(s.seriesName, "Total Live-Births");
+  const first = 61775, last = 61775 - 64 * 450;
+  assert.equal(caption(s, "change").text, `Down ${Math.round(((first - last) / first) * 100)}% since 1960`);
+});
+test("measureFilters leaves single-measure tables alone", async () => {
+  const { measureFilters, inferSpec } = await import("../src/parse.js");
+  const d = fx("rows-d_fx_resale_monthly.json");
+  assert.deepEqual(inferSpec(d.records, d.fields).filters, []);
+  const w = fx("rows-d_fx_cpi_wide.json");
+  assert.equal(summarize(w).seriesName, "All Items");
+  assert.equal(measureFilters([{ a: "x", v: "1" }], ["a", "v"], { x: "a", y: "v", xKind: "category" }).length, 0);
 });
