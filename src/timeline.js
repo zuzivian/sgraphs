@@ -6,7 +6,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 /**
  * Mount controls + plot container into `root`.
- * opts: { labels, describe, msPerPeriod = 450, autoplay = true, start = 0, extraControls = "" , tween = true }
+ * opts: { labels, describe, msPerPeriod = 450, autoplay = true, start = 0, extraControls = "" , tween = true,
+ *         times? }  times: a number per label (e.g. years). With times, the slider is spaced by real
+ *         time, gaps longer than one step are hatched and labelled, and playback never tweens
+ *         across a gap (it holds, then jumps), so no change is implied for years with no data.
  * Returns { plot, live, setPeriod, play, pause, playing, period, reducedMotion, destroy, onDraw(fn) }.
  */
 export function mountTimeline(root, opts) {
@@ -16,25 +19,39 @@ export function mountTimeline(root, opts) {
   const tween = opts.tween !== false && !reduce;
   let f = Math.max(0, Math.min(N - 1, opts.start ?? 0)), playing = false, raf = 0, lastTs = 0, stepTimer = 0, autoTimer = 0;
   let draw = () => {};
+  const times = Array.isArray(opts.times) && opts.times.length === N && opts.times.every(Number.isFinite) ? opts.times : null;
+  const steps = times ? times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b) : [];
+  const unit = steps.length ? steps[Math.floor(steps.length / 2)] : 1;
+  const gapAfter = (i) => Boolean(times && i < N - 1 && times[i + 1] - times[i] > unit * 1.5);
+  const gaps = times ? times.map((t, i) => (gapAfter(i) ? [t, times[i + 1]] : null)).filter(Boolean) : [];
+  const nearest = (t) => times.reduce((b, x, i) => (Math.abs(x - t) < Math.abs(times[b] - t) ? i : b), 0);
   root.innerHTML = `
     <div class="bubble-controls story-controls">
       <button type="button" class="btn small play" aria-label="Play" aria-pressed="false">▶ Play</button>
       <label class="slider"><span class="sr-only">Period</span>
-        <input type="range" min="0" max="${N - 1}" step="1" value="${f}" aria-valuetext="${esc(labels[f])}"></label>
+        <input type="range" min="${times ? times[0] : 0}" max="${times ? times[N - 1] : N - 1}" step="1" value="${times ? times[f] : f}" aria-valuetext="${esc(labels[f])}"></label>
       <output class="period-out" aria-live="off">${esc(labels[f])}</output>
       ${opts.extraControls || ""}
+      ${gaps.length ? `<div class="time-strip" aria-hidden="true">${gaps.map(([a, b]) => { const pos = (t) => ((t - times[0]) / (times[N - 1] - times[0])) * 100; return `<span class="gap" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"></span><span class="gap-label" style="left:${(pos(a) + pos(b)) / 2}%">no annual data</span>`; }).join("")}</div>` : ""}
     </div>
+    <p class="gap-note" aria-live="off"></p>
     <div class="story-plot" tabindex="0" role="group" aria-label="${esc(opts.describe || "Animated chart")}. Space plays or pauses; left and right arrows step; Home and End jump."></div>
     <p class="sr-only" aria-live="polite" data-live></p>`;
   const plot = root.querySelector(".story-plot"), btn = root.querySelector(".play"), range = root.querySelector("input[type=range]");
-  const out = root.querySelector(".period-out"), live = root.querySelector("[data-live]");
+  const out = root.querySelector(".period-out"), live = root.querySelector("[data-live]"), gapNote = root.querySelector(".gap-note");
 
   function render() {
-    const i = Math.round(f);
-    range.value = String(i);
+    // Across a gap in the data, hold the earlier frame instead of tweening through missing years.
+    const fi = Math.floor(f), held = gapAfter(fi) && f !== fi;
+    const i = held ? fi : Math.round(f);
+    range.value = String(times ? times[i] : i);
     range.setAttribute("aria-valuetext", labels[i]);
     out.textContent = labels[i];
-    draw(f);
+    if (gapNote) {
+      const g = gapAfter(i) ? [i, i + 1] : gapAfter(i - 1) ? [i - 1, i] : null;
+      gapNote.textContent = g ? `No annual data between ${labels[g[0]]} and ${labels[g[1]]}: the chart jumps across those years rather than drawing a change.` : "";
+    }
+    draw(held ? fi : f);
   }
   function setPeriod(i, announce) {
     f = Math.max(0, Math.min(N - 1, i));
@@ -73,7 +90,7 @@ export function mountTimeline(root, opts) {
     live.textContent = `Paused at ${labels[Math.round(f)]}`;
   }
   btn.addEventListener("click", () => (playing ? pause() : play()));
-  range.addEventListener("input", () => { if (playing) pause(); setPeriod(Number(range.value), true); });
+  range.addEventListener("input", () => { if (playing) pause(); setPeriod(times ? nearest(Number(range.value)) : Number(range.value), true); });
   plot.addEventListener("keydown", (e) => {
     if (e.target !== plot && e.key !== " ") return; // let focused marks handle their own keys
     if (e.key === " " || e.key === "Spacebar") { e.preventDefault(); playing ? pause() : play(); return; }
@@ -88,6 +105,7 @@ export function mountTimeline(root, opts) {
     setPeriod, play, pause,
     get playing() { return playing; },
     get period() { return Math.round(f); },
+    gaps,
     get f() { return f; },
     reducedMotion: reduce,
     destroy() { pause(); clearTimeout(autoTimer); },

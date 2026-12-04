@@ -59,8 +59,12 @@ const shot = async (p, name) => { if (process.env.SCREENSHOTS) await p.screensho
 test("home lists datasets, search filters, dataset renders a line chart", async () => {
   const { p, ctx, errors } = await page(1280);
   await p.goto(BASE + "#/?all=1");
-  await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
-  assert.equal(await p.locator(".results .card").count(), 9, "non-CSV filtered out");
+  await p.waitForURL(/#\/explore$/, { timeout: 15000 }); // old "browse all" links land on Explore
+  await p.waitForFunction(() => document.querySelectorAll(".ex-list .card").length === 9, null, { timeout: 15000 });
+  await p.getByLabel("Search within the selection").fill("resale");
+  await p.waitForFunction(() => document.querySelectorAll(".ex-list .card").length === 1);
+  assert.match(p.url(), /#\/explore\?q=resale/);
+  await p.goto(BASE);
   await p.getByLabel("Search datasets and agencies").fill("resale");
   await p.waitForFunction(() => document.querySelectorAll(".results .card").length === 1);
   assert.match(p.url(), /q=resale/);
@@ -201,9 +205,10 @@ test("home shelves: lazy cards with computed captions; failed card hidden; Surpr
   await p.evaluate(() => scrollTo(0, 0));
   await shot(p, "after-home-1280");
   await p.getByRole("button", { name: /Surprise me/ }).click();
-  await p.waitForURL(/#\/d\/d_[0-9a-f]{32}/);
+  // Surprise me picks a long-running chartable series from the catalogue (all fixture CSVs here).
+  await p.waitForURL(/#\/d\/d_fx_/);
   const id = p.url().split("#/d/")[1];
-  assert.ok(FEATURED.some((f) => f.id === id) && id !== FAILING);
+  assert.notEqual(id, "d_fx_geojson");
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -227,7 +232,7 @@ test("home shelves: precomputed featured.json costs zero row requests", async ()
 
 test("dataset page: provenance, citation, API panel, exports and compare", async () => {
   const { p, ctx, errors } = await page(1280);
-  await p.goto(BASE + "#/?all=1");
+  await p.goto(BASE);
   await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
   await p.goto(BASE + "#/d/d_fx_resale_monthly");
   await p.locator("svg.chart path").first().waitFor({ timeout: 15000 });
@@ -429,7 +434,8 @@ const TL = [
   { slug: "ageing", marks: ".pyr-bar", min: 36, text: /From 1990 to 2025, the share of residents aged 65 and over went from [\d.]+% to [\d.]+%/, notice: /The widest band was/, last: "2025", first: "1990" },
   { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
 ];
-const tlIdx = (p) => p.locator(".story-controls input[type=range]").inputValue().then(Number);
+// Index of the current frame (the ageing slider is in years, so subtract its minimum).
+const tlIdx = (p) => p.evaluate(() => { const r = document.querySelector(".story-controls input[type=range]"); return Number(r.value) - Number(r.min); });
 for (const s of TL) {
   test(`story ${s.slug}: renders, autoplays, pauses; text is computed; no API calls`, async () => {
     const { p, ctx, errors, api } = await storyPage({ only: [s.slug] });
@@ -440,7 +446,7 @@ for (const s of TL) {
     assert.match(await p.locator("#story-notice").textContent(), s.notice);
     assert.ok((await p.locator("#story-caveats li").count()) >= 2);
     assert.match(await p.locator("#story-sources").textContent(), /\(fixture\)/);
-    await p.waitForFunction(() => Number(document.querySelector(".story-controls input[type=range]").value) >= 2, null, { timeout: 8000 });
+    await p.waitForFunction(() => { const r = document.querySelector(".story-controls input[type=range]"); return Number(r.value) - Number(r.min) >= 2; }, null, { timeout: 8000 });
     await p.getByRole("button", { name: "Pause" }).click();
     const at = await tlIdx(p);
     await p.waitForTimeout(600);
@@ -523,6 +529,126 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     assert.deepEqual(errors, []);
     await ctx.close();
   }
+});
+
+test("story ageing: years with no data are shown as gaps, not tweened", async () => {
+  const d = JSON.parse(STORY.ageing);
+  const keep = d.periods.map((p, i) => [p, i]).filter(([p]) => p === "1990" || +p >= 2000).map(([, i]) => i);
+  const gapped = JSON.stringify({ ...d, periods: keep.map((i) => d.periods[i]), values: keep.map((i) => d.values[i]) });
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: [] });
+  await p.route("**/stories/ageing.json", (r) => r.fulfill({ contentType: "application/json", body: gapped }));
+  await p.goto(BASE + "#/story/ageing");
+  await p.locator(".pyr-bar").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".time-strip .gap").count(), 1);
+  assert.match(await p.locator(".time-strip").textContent(), /no annual data/);
+  const r = p.locator(".story-controls input[type=range]");
+  assert.equal(await r.getAttribute("min"), "1990"); assert.equal(await r.getAttribute("max"), "2025");
+  await p.locator(".story-plot").focus();
+  await p.keyboard.press("Home");
+  assert.match(await p.locator(".gap-note").textContent(), /No annual data between 1990 and 2000/);
+  await p.keyboard.press("ArrowRight");
+  assert.equal(await p.locator(".period-out").textContent(), "2000");
+  assert.equal(await r.inputValue(), "2000", "slider is spaced by real years");
+  await p.keyboard.press("ArrowRight");
+  assert.equal(await p.locator(".gap-note").textContent(), "");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ---- explore ----
+const SYN = (await import("./fixtures/catalog-synthetic.mjs")).syntheticCatalog();
+async function explorePage({ width = 1280, sparks = null } = {}) {
+  const { p, ctx, errors } = await page(width);
+  await p.route("**/catalog.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(SYN) }));
+  await p.route("**/sparks.json", (r) => (sparks ? r.fulfill({ contentType: "application/json", body: JSON.stringify(sparks) }) : r.fulfill({ status: 404, body: "" })));
+  return { p, ctx, errors };
+}
+const exCount = (p) => p.locator("#ex-status").textContent().then((t) => Number(t.match(/^([\d,]+)/)[1].replace(/,/g, "")));
+test("explore: topic map drills into agencies; facets, sorts and search are instant and in the URL", async () => {
+  const { p, ctx, errors } = await explorePage();
+  await p.goto(BASE);
+  await p.getByRole("link", { name: "Explore all datasets" }).click();
+  await p.waitForURL(/#\/explore$/);
+  await p.locator(".tm-cell").first().waitFor({ timeout: 15000 });
+  const live = SYN.datasets.filter((d) => (d.format === "CSV") && !d.deprecated).length;
+  assert.equal(await exCount(p), live, "default: chartable, not deprecated");
+  assert.ok(await p.locator(".tm-cell").count() >= 10, "one box per topic");
+  await shot(p, "prC-after-explore-1280");
+  // Sorted by longest history by default: first card spans at least as many years as the second.
+  const yrs = await p.locator(".ex-card .card-meta").evaluateAll((els) => els.slice(0, 2).map((e) => Number((e.textContent.match(/(\d+) yrs/) || [])[1] || 0)));
+  assert.ok(yrs[0] >= yrs[1], yrs.join(","));
+  await p.locator('.tm-cell[data-id="housing"]').click();
+  await p.waitForURL(/topic=housing/);
+  await p.locator("#map-crumbs b", { hasText: "Housing & property" }).waitFor();
+  assert.match(await p.locator("#map-crumbs").textContent(), /All topics › Housing & property/);
+  assert.ok(await p.locator('.tm-cell[data-level="agency"]').count() >= 1, "drilled into agencies");
+  const housing = await exCount(p);
+  assert.ok(housing > 0 && housing < live);
+  await p.locator('.tm-cell[data-level="agency"]').first().click();
+  await p.waitForURL(/agency=/);
+  await p.getByLabel("Frequency").selectOption("annual");
+  await p.waitForURL(/freq=annual/);
+  assert.ok(await exCount(p) <= housing);
+  await p.getByRole("link", { name: "All topics" }).click();
+  await p.waitForURL((u) => !/topic=/.test(u.toString()));
+  await p.getByLabel("Sort").selectOption("updated");
+  await p.waitForURL(/sort=updated/);
+  await p.getByLabel("Search within the selection").fill("rainfall");
+  await p.waitForURL(/q=rainfall/);
+  await p.waitForFunction(() => [...document.querySelectorAll(".ex-card .card-title")].every((e) => /rainfall/i.test(e.textContent)));
+  const before = await exCount(p);
+  await p.getByLabel("Include deprecated").check();
+  await p.waitForURL(/deprecated=1/);
+  assert.ok(await exCount(p) >= before);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("explore: timeline view draws one bar per dataset from first to last covered year", async () => {
+  const { p, ctx, errors } = await explorePage();
+  await p.goto(BASE + "#/explore?view=timeline&topic=environment");
+  await p.locator(".tl-bar").first().waitFor({ timeout: 15000 });
+  const n = await p.locator(".tl-bar").count();
+  assert.ok(n > 5 && n <= 150, `bars: ${n}`);
+  assert.match(await p.locator(".tl-bar").first().getAttribute("aria-label"), /, \d{4} to \d{4}$/);
+  await p.locator(".tl-bar").first().hover();
+  assert.match(await p.locator("#ex-results .tooltip").textContent(), /National Environment Agency|Public Utilities|Energy Market/);
+  await shot(p, "prC-after-timeline-1280");
+  await p.locator(".tl-bar").first().click();
+  await p.waitForURL(/#\/d\/d_syn/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("explore: sparklines from sparks.json, typed placeholders otherwise; phone layout", async () => {
+  const first = SYN.datasets.find((d) => d.format === "CSV" && !d.deprecated && d.coverageStart);
+  const { p, ctx, errors } = await explorePage({ width: 390, sparks: { builtAt: "x", sparks: { [first.id]: { label: "Total", from: "2000", to: "2026", points: [1, 3, 2, 5, 4, 6] } } } });
+  await p.goto(BASE + "#/explore?sort=name");
+  await p.locator(".ex-card").first().waitFor({ timeout: 15000 });
+  await p.goto(BASE + `#/explore?q=${encodeURIComponent(first.name)}`);
+  await p.locator(".spark polyline").first().waitFor({ timeout: 15000 });
+  assert.match(await p.locator(".spark").first().getAttribute("aria-label"), /Sparkline of Total, 2000 to 2026/);
+  assert.ok(await p.locator(".spark-ph").count() >= 1, "others get a typed placeholder");
+  await p.goto(BASE + "#/explore");
+  await p.locator(".tm-cell").first().waitFor();
+  const overflow = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(overflow <= 0, `no horizontal scroll (${overflow}px)`);
+  await shot(p, "prC-after-explore-390");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("surprise me: lands on a long-running, non-deprecated chartable dataset", async () => {
+  const { p, ctx } = await explorePage();
+  await p.goto(BASE);
+  await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
+  const byId = new Map(SYN.datasets.map((d) => [d.id, d]));
+  for (let k = 0; k < 5; k++) {
+    await p.goto(BASE);
+    await p.getByRole("button", { name: /Surprise me/ }).click();
+    await p.waitForURL(/#\/d\//);
+    const d = byId.get(p.url().split("#/d/")[1]);
+    assert.ok(d && !d.deprecated && d.format === "CSV", p.url());
+    assert.ok(+d.coverageEnd.slice(0, 4) - +d.coverageStart.slice(0, 4) + 1 >= 10, `${d.coverageStart}–${d.coverageEnd}`);
+  }
+  await ctx.close();
 });
 
 test("footer carries the licence notice", async () => {

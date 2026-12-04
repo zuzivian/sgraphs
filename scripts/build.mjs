@@ -39,7 +39,9 @@ let pages = null, pagesFetched = 0, stopReason = "";
 try {
   for (let p = 1; pages == null || p <= pages; p++) {
     if (Date.now() > deadline) { stopReason = `time cap of ${maxMinutes} min`; break; }
-    const page = parseCatalogPage(await get(`${UPSTREAM.catalogBase}/datasets?page=${p}`));
+    const raw = await get(`${UPSTREAM.catalogBase}/datasets?page=${p}`);
+    if (p === 1) console.log(`catalogue list item keys: ${Object.keys(raw?.data?.datasets?.[0] || {}).join(",")}`);
+    const page = parseCatalogPage(raw);
     pages = page.pages;
     if (!page.datasets.length) { pages = p - 1; break; }
     all.push(...page.datasets);
