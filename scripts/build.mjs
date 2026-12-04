@@ -248,17 +248,33 @@ if (!process.env.SKIP_STORIES) {
       return story;
     },
     ageing: async (log) => {
-      const src = findByTitle(datasets, [
-        /^singapore residents by (5 year )?age group ethnic group (and|&) sex end june annual$/,
-        /residents by (5 year )?age group ethnic group (and|&) sex/,
-        /residents by (5 year )?age group (and|&) sex/,
-      ], { near: /resident.*age/ });
-      log(`source: ${src.id} "${src.name}"`);
-      const story = buildPyramid(await fetchAllRows(src.id));
-      story.sources = [src];
-      log(`series used: ${story.stats.seriesUsed}${story.stats.duplicates.length ? `, duplicates ignored: ${story.stats.duplicates.join(" | ")}` : ""}`);
-      if (story.stats.skippedYears.length) log(`years skipped (a band missing): ${story.stats.skippedYears.join(", ")}`);
-      return story;
+      // Residents by 5-year age band AND sex. Try every catalogue table whose title says so, best
+      // match first; the first one that yields male and female bands for every age wins.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const rank = (d) => [/age group ethnic group (and|&) sex.*end june/, /age group (and|&) sex/, /age group.*sex/, /./].findIndex((re) => re.test(t(d)));
+      const cands = datasets.filter((d) => !d.deprecated && /resident/.test(t(d)) && /\bage\b/.test(t(d)) && /\bsex\b/.test(t(d)))
+        .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length).slice(0, 6);
+      if (!cands.length) throw new Error("no resident age/sex table in the catalogue snapshot");
+      log(`candidates: ${cands.map((d) => `${d.id} "${d.name}"`).join(" | ")}`);
+      let last = null;
+      for (const d of cands) {
+        const rows = await fetchAllRows(d.id);
+        try {
+          const story = buildPyramid(rows);
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+          log(`source: ${d.id} "${d.name}"`);
+          log(`sections: ${story.stats.sections.join(" | ") || "(none: labels carry sex)"}`);
+          log(`series used: ${story.stats.seriesUsed}${story.stats.duplicates.length ? `, duplicates ignored: ${story.stats.duplicates.join(" | ")}` : ""}`);
+          if (story.stats.skippedYears.length) log(`years skipped (a band missing): ${story.stats.skippedYears.join(", ")}`);
+          return story;
+        } catch (e) {
+          last = e;
+          const labels = rows.records.map((r) => r.DataSeries ?? Object.values(r).find((v) => typeof v === "string" && /[a-z]/i.test(v))).filter(Boolean);
+          log(`tried ${d.id} "${d.name}": ${e.message}`);
+          log(`  its ${labels.length} rows, in order: ${labels.join(" | ")}`);
+        }
+      }
+      throw last;
     },
     climate: async (log) => {
       const t = findByTitle(datasets, [/^surface air temperature monthly mean$/, /surface air temperature.*monthly mean/], { near: /temperature/ });
@@ -278,7 +294,7 @@ if (!process.env.SKIP_STORIES) {
       const story = await make(log);
       const st = story.stats;
       writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
-      console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities}${st.townsSeen ? ` of ${st.townsSeen} seen` : ""} rowsUsed=${JSON.stringify(st.rowsUsed)}`);
+      console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities}${st.townsSeen ? ` of ${st.townsSeen} seen` : ""}${st.rowsUsed ? ` rowsUsed=${JSON.stringify(st.rowsUsed)}` : ""}`);
       for (const l of lines) console.log(`     ${l}`);
       if (story.facts) console.log(`     facts: ${JSON.stringify(story.facts)}`);
     } catch (e) {

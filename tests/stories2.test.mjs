@@ -86,3 +86,24 @@ test("findByTitle picks the one matching dataset, skips deprecated, fails with n
   assert.equal(findByTitle(cat, [/surface air temperature monthly mean/]).id, "a");
   assert.throws(() => findByTitle(cat, [/sunshine/], { near: /monthly/ }), /near titles: a "Surface/);
 });
+
+test("visitor total row may be named after the table's subject", () => {
+  assert.equal(classifyMarket("International Visitor Arrivals By Place Of Residence, (Air)"), "total");
+  const s = buildVisitors(visitorTable({ totalName: "International Visitor Arrivals By Place Of Residence, (Air)" }));
+  assert.equal(s.total.label, "International Visitor Arrivals By Place Of Residence, (Air)");
+  assert.ok(s.facts.apr2020.pct < 5);
+});
+test("buildPyramid reads positional sections: header rows then bare, repeated age rows", () => {
+  const s = buildPyramid(residentTable({ sectioned: true }));
+  assert.equal(s.periods.length, 36);
+  assert.deepEqual(s.stats.sections, ["Total Residents", "Total Male Residents", "Total Female Residents", "Total Chinese"]);
+  const flat = buildPyramid(residentTable());
+  const i = s.periods.indexOf("2010"), j = flat.periods.indexOf("2010");
+  assert.deepEqual(s.values[i].M, flat.values[j].M, "same numbers as the labelled-row layout");
+  assert.deepEqual(s.values[i].F, flat.values[j].F);
+});
+test("a totals-only table fails loudly, naming its sections", () => {
+  const t = residentTable({ sectioned: true });
+  t.records = t.records.filter((r) => !/Male|Female/.test(r.DataSeries) && r._id < 20);
+  assert.throws(() => buildPyramid(t), /no male and female age rows.*section headers: Total Residents/);
+});

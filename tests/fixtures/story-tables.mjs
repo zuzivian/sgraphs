@@ -4,7 +4,7 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 /** Visitor arrivals by place of residence, monthly, wide: DataSeries | 2026Jun | ... | 2008Jan */
-export function visitorTable({ from = 2008, to = 2026, toMonth = 5 } = {}) {
+export function visitorTable({ from = 2008, to = 2026, toMonth = 5, totalName = "Total International Visitor Arrivals By Inbound Tourism Markets" } = {}) {
   const markets = [
     ["Southeast Asia", null], ["Indonesia", 250000, "Southeast Asia", 0.5], ["Malaysia", 100000, "Southeast Asia", 0.45], ["Philippines", 60000, "Southeast Asia", 0.6], ["Thailand", 45000, "Southeast Asia", 0.55], ["Vietnam", 40000, "Southeast Asia", 0.65], ["Other Markets In Southeast Asia", 20000, "Southeast Asia", 0.6],
     ["Greater China", null], ["China", 300000, "Greater China", 1.4], ["Hong Kong SAR", 40000, "Greater China", 0.9], ["Taiwan", 35000, "Greater China", 1.0],
@@ -29,16 +29,16 @@ export function visitorTable({ from = 2008, to = 2026, toMonth = 5 } = {}) {
   for (const [name, base, , rec] of markets) if (base) rows.set(name, cols.map(([y, m]) => val(base, rec, y, m)));
   for (const [name, base] of markets) if (!base) rows.set(name, cols.map((_, i) => markets.filter((x) => x[2] === name).reduce((a, x) => a + rows.get(x[0])[i], 0)));
   const regionNames = markets.filter((x) => !x[1]).map((x) => x[0]);
-  rows.set("Total International Visitor Arrivals By Inbound Tourism Markets", cols.map((_, i) => regionNames.reduce((a, r) => a + rows.get(r)[i], 0)));
+  rows.set(totalName, cols.map((_, i) => regionNames.reduce((a, r) => a + rows.get(r)[i], 0)));
   const fields = ["DataSeries", ...cols.map(([y, m]) => `${y}${MON[m]}`)];
-  const order = ["Total International Visitor Arrivals By Inbound Tourism Markets", ...markets.map((x) => x[0])];
+  const order = [totalName, ...markets.map((x) => x[0])];
   const records = order.map((name, i) => ({ _id: i + 1, DataSeries: name, ...Object.fromEntries(cols.map(([y, m], k) => [`${y}${MON[m]}`, String(rows.get(name)[k])])) }));
   records.find((r) => r.DataSeries === "Vietnam")["2008Jan"] = "na";
   return { records, fields: ["_id", ...fields] };
 }
 
 /** Residents by age group and sex, annual, wide: DataSeries | 2025 | ... | 1990 */
-export function residentTable({ from = 1990, to = 2025, topCodeBefore = 2000 } = {}) {
+export function residentTable({ from = 1990, to = 2025, topCodeBefore = 2000, sectioned = false } = {}) {
   const years = []; for (let y = to; y >= from; y--) years.push(y);
   const bands = Array.from({ length: 18 }, (_, i) => [i * 5, i * 5 + 4]);
   const size = (lo, y, sex) => {
@@ -50,6 +50,17 @@ export function residentTable({ from = 1990, to = 2025, topCodeBefore = 2000 } =
   const records = [];
   let id = 1;
   const row = (label, f) => records.push({ _id: id++, DataSeries: label, ...Object.fromEntries(years.map((y) => [String(y), f(y)])) });
+  if (sectioned) {
+    // Like the live SingStat table: section headers, then bare age rows repeated per section.
+    const ages = (f) => { for (const [lo, hi] of bands.slice(0, 18)) row(lo === 85 ? "85 Years & Over" : `${lo} - ${hi} Years`, (y) => String(f(lo))); };
+    row("Total Residents", () => "na"); ages((lo) => 1);
+    for (const [sx, word] of [["M", "Male"], ["F", "Female"]]) {
+      row(`Total ${word} Residents`, () => "na");
+      for (const [lo, hi] of bands.slice(0, 18)) row(lo === 85 ? "85 Years & Over" : `${lo} - ${hi} Years`, (y) => String(lo === 85 ? size(85, y, sx) + size(90, y, sx) : size(lo, y, sx)));
+    }
+    row("Total Chinese", () => "na"); ages(() => 5);
+    return { records: records.slice().reverse(), fields: ["_id", "DataSeries", ...years.map(String)] };
+  }
   row("Total Residents", (y) => "na");
   for (const [sx, word] of [["M", "Male"], ["F", "Female"]]) {
     row(`Total ${word} Residents`, () => "na");

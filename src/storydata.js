@@ -190,7 +190,9 @@ const REGIONS = new Set(["asia", "southeast asia", "south east asia", "greater c
  */
 export function classifyMarket(label) {
   const l = String(label).toLowerCase().replace(/\s*\(.*?\)\s*/g, " ").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
-  if (/\btotal\b/.test(l) || /^(all|international visitor arrivals?)$/.test(l)) return "total";
+  // The headline row is "Total …" or names the table's subject, e.g. "International Visitor
+  // Arrivals By Place Of Residence, (Air)".
+  if (/\btotal\b/.test(l) || /^all$/.test(l) || /visitor arrivals?/.test(l)) return "total";
   if (REGIONS.has(l) || REGIONS.has(l.replace(/^total /, ""))) return "region";
   if (/^others?\b|\bother markets?\b|\bnot stated\b|\bunknown\b|\bothers$/.test(l)) return "remainder";
   return "country";
@@ -278,7 +280,7 @@ const ETHNIC = /\b(chinese|malays?|indians?|other ethnic|others)\b/;
 /** Parse a population series label -> { sex: "M"|"F", lo, hi } or null (totals, ethnic rows, etc.). */
 export function parseAgeSex(label) {
   const l = String(label).toLowerCase();
-  if (ETHNIC.test(l) || !/resident/.test(l)) return null;
+  if (ETHNIC.test(l)) return null;
   const sex = /\bfemales?\b/.test(l) ? "F" : /\bmales?\b/.test(l) ? "M" : null;
   if (!sex) return null;
   let m;
@@ -293,8 +295,28 @@ export const bandLabel = ([lo, hi]) => (hi === Infinity ? `${lo}+` : `${lo}–${
  * 85+ (from an "85 & over" row, or by adding the finer bands above 85 when a year has them).
  * Only years where every band exists for both sexes are drawn.
  */
+/**
+ * SingStat wide tables often list sections positionally: a header row ("Total Male Residents")
+ * followed by bare age rows ("0 - 4 Years") that repeat in every section. Prefix each bare age row
+ * with its section header so the labels are unique and carry sex. Pure; exported for tests.
+ */
+export function sectionLabels({ records, fields }) {
+  const wide = detectWide(fields.filter((f) => f !== "_id"));
+  if (!wide) return { records, fields, sections: [] };
+  const ageOnly = (l) => /^\s*\d+\s*(-|to)\s*\d+\s*years?\s*$|^\s*\d+\s*years?\s*(&|and)\s*(over|above)\s*$/i.test(l);
+  const rows = records.slice().sort((a, b) => (Number(a._id) || 0) - (Number(b._id) || 0));
+  let header = "";
+  const sections = [];
+  const out = rows.map((r) => {
+    const l = String(r[wide.labelField] ?? "").trim().replace(/\s+/g, " ");
+    if (!ageOnly(l)) { header = l; sections.push(l); return r; }
+    return { ...r, [wide.labelField]: header ? `${header} ${l}` : l };
+  });
+  return { records: out, fields, sections };
+}
 export function buildPyramid(rows) {
-  const { series, grain } = seriesTable(rows);
+  const labelled = sectionLabels(rows);
+  const { series, grain } = seriesTable(labelled);
   if (grain !== "year") throw new Error(`expected annual series, got ${grain}`);
   const parsed = new Map(); // "M|lo|hi" -> Map(t -> v)
   const used = [], dupes = [];
@@ -305,7 +327,8 @@ export function buildPyramid(rows) {
     if (parsed.has(k)) { dupes.push(label); continue; }
     parsed.set(k, s); used.push(label);
   }
-  if (!parsed.size) throw new Error(`no "<sex> residents <age> years" rows among ${series.size} series (e.g. ${[...series.keys()].slice(0, 4).join(" | ")})`);
+  if (!parsed.size || ![...parsed.keys()].some((k) => k.startsWith("M|")) || ![...parsed.keys()].some((k) => k.startsWith("F|")))
+    throw new Error(`no male and female age rows among ${series.size} series; section headers: ${labelled.sections.join(" | ") || "none"}`);
   const years = [...new Set([...parsed.values()].flatMap((s) => [...s.keys()]))].sort((a, b) => a - b);
   const get = (sex, lo, hi, t) => parsed.get(`${sex}|${lo}|${hi}`)?.get(t);
   const top = (sex, t) => {
@@ -342,7 +365,7 @@ export function buildPyramid(rows) {
     values: data, // [year] -> { M: [band counts], F: [...] }
     value: { label: "Residents", unit: "people" },
     facts: pyramidFacts(periods, data),
-    stats: { periods: periods.length, entities: PYRAMID_BANDS.length, seriesUsed: used.length, duplicates: dupes, skippedYears: skipped },
+    stats: { periods: periods.length, entities: PYRAMID_BANDS.length, seriesUsed: used.length, sections: labelled.sections, duplicates: dupes, skippedYears: skipped },
   };
 }
 /** Median age estimated from 5-year bands (linear within the band holding the middle person). */
