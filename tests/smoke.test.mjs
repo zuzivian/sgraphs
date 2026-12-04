@@ -921,3 +921,16 @@ test("story of the week: if the week's story has no data in the build, the next 
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+test("a pivot table with years as columns charts as lines, not as a record table", async () => {
+  const years = [...Array(34)].map((_, i) => String(1992 + i));
+  const rows = ["Bankruptcy Applications", "Bankruptcy Orders Made", "Discharges"].map((l, i) => ({ _id: i + 1, DataSeries: l, ...Object.fromEntries(years.map((y, k) => [y, String(1000 + i * 300 + k * 10)])) }));
+  const { p, ctx, errors } = await page(1280);
+  await p.route("https://data.gov.sg/api/action/**", (r) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ success: true, result: { fields: [{ id: "_id" }, { id: "DataSeries" }, ...years.map((y) => ({ id: y }))], records: rows, total: 3 } }) }));
+  await p.goto(BASE + "#/d/d_fx_pivot");
+  await p.locator("svg.chart path").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator(".legend li").count(), 3);
+  assert.equal(await p.locator(".rec-views").count(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

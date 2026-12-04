@@ -492,20 +492,28 @@ if (!process.env.SKIP_RECORDS && datasets.length) {
   console.log("\n--- record tables ---");
   const u = await uraGeo();
   if (u?.geo) {
+    const feats = u.geo.features || [];
+    const types = {}; for (const f of feats) types[f.geometry?.type || "none"] = (types[f.geometry?.type || "none"] || 0) + 1;
+    console.log(`outline source: ${feats.length} features, geometry types ${JSON.stringify(types)}, first coordinates ${JSON.stringify(feats[0]?.geometry?.coordinates ?? feats[0]?.geometry?.geometries?.[0]?.coordinates ?? null).slice(0, 160)}`);
     const o = outlineFromGeoJson(u.geo);
     const body = JSON.stringify({ source: u.pick.id, ...o });
-    writeFileSync(new URL("sg-outline.json", out), body);
+    if (o.areas.length) writeFileSync(new URL("sg-outline.json", out), body);
+    else console.log(`outline: 0 areas${o.skipped ? ` (${o.skipped})` : ""}; not written, maps draw on a plain frame`);
     console.log(`outline: ${u.pick.id} -> ${o.areas.length} areas, ${o.areas.reduce((a, x) => a + x.rings.reduce((b, r) => b + r.length, 0), 0)} points, ${body.length} bytes (gzip ${gzipSync(Buffer.from(body)).length})`);
   } else console.log(`outline: not written (${u ? u.error?.message : "no planning-area dataset"}); maps draw on a plain frame`);
   const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const bk = datasets.filter((d) => !d.deprecated && /bankruptcy/.test(t(d)));
   console.log(`bankruptcy tables: ${bk.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
-  const target = bk.find((d) => /petition|application/.test(t(d))) || bk[0];
+  // Nat's case is the record-level petitions table; the annual pivot tables are wide time series.
+  const BANKRUPTCY_ID = "d_c2bd8cbf79582869bda11f69cae6c059";
+  const target = bk.find((d) => d.id === BANKRUPTCY_ID) || bk.find((d) => /by bankruptcy number/.test(t(d))) || bk.find((d) => /petition|application/.test(t(d))) || bk[0];
   if (target) {
     try {
       const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(target.id)}&limit=500&sort=${encodeURIComponent("_id desc")}`, { only429: true }));
+      const wide = detectWide(page.fields);
       const roles = recordRoles(page.records, page.fields);
-      console.log(`shape ${target.id}: total=${page.total} fields=[${page.fields.join(",")}] inferSpec=${JSON.stringify(inferSpec(page.records, page.fields))}`);
+      console.log(`shape ${target.id} "${target.name}": total=${page.total} fields=[${page.fields.join(",")}] wide=${Boolean(wide)} inferSpec=${JSON.stringify(wide ? inferSpec(wideToLong(page.records, wide), ["period", "series", "value"]) : inferSpec(page.records, page.fields))}`);
+      if (wide) console.log(`  wide time series (years as columns): charted as lines, not as a record table`);
       // Values of name/ID-like columns are never logged; only the column roles.
       console.log(`  roles: dates=${roles.dates.map((d) => `${d.id}(${d.grain},${d.ratio.toFixed(2)})`).join(",") || "none"} pairs=${JSON.stringify(roles.pairs)} cats=${roles.cats.map((c) => `${c.id}(${c.unique})`).join(",") || "none"} geo=${JSON.stringify(roles.geo)} postal=${roles.postal} text=${roles.text.map((x) => `${x.id}${x.private ? "(private)" : ""}`).join(",")}`);
       console.log(`  views: ${recordViews(roles).map((v) => v.id).join(", ")}`);

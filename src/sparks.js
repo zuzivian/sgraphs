@@ -3,6 +3,7 @@
 import { summarize } from "./insights.js";
 import { roundSig } from "./discover.js";
 import { recordRoles, countOverTime } from "./recordstats.js";
+import { detectWide } from "./parse.js";
 
 /** rows -> { label, from, to, points } or { skip: reason }. Pure; exported for tests. */
 export function sparkFrom(rows, { maxPoints = 60 } = {}) {
@@ -20,6 +21,7 @@ export function sparkFrom(rows, { maxPoints = 60 } = {}) {
  * flagged `counted` so the card can say so. null if there's no date to count by.
  */
 export function recordSpark(rows, { maxPoints = 60 } = {}) {
+  if (detectWide(rows.fields)) return null;
   const roles = recordRoles(rows.records, rows.fields);
   const d = roles.dates[0];
   if (!d) return null;

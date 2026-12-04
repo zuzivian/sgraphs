@@ -115,3 +115,18 @@ test("outline: polygons and multipolygons simplified and rounded", () => {
   assert.equal(o.areas.length, 2); assert.equal(o.areas[1].rings.length, 1, "degenerate ring dropped");
   assert.ok(o.areas[0].rings[0].every(([x, y]) => String(x).split(".")[1].length <= 4 && String(y).split(".")[1].length <= 4));
 });
+test("years as columns is a wide time series, never a record table (bankruptcy annual pivot)", async () => {
+  const { recordPlan } = await import("../src/records.js").catch(() => ({}));
+  const years = [...Array(34)].map((_, i) => String(1992 + i));
+  const rows = ["Bankruptcy Applications", "Bankruptcy Orders", "Discharges"].map((l, i) => ({ _id: i + 1, DataSeries: l, ...Object.fromEntries(years.map((y) => [y, String(1000 + i * 300)])) }));
+  const fields = ["DataSeries", ...years];
+  if (recordPlan) assert.equal(recordPlan(rows, fields), null);
+  assert.equal(sparkFrom({ records: rows, fields }).counted, undefined, "no counted sparkline for a pivot table");
+});
+test("outline reads GeometryCollections and skips rings that aren't longitude/latitude", () => {
+  const ring = [[103.8, 1.3], [103.9, 1.3], [103.9, 1.4], [103.8, 1.4], [103.8, 1.3]];
+  const o = outlineFromGeoJson({ features: [{ properties: {}, geometry: { type: "GeometryCollection", geometries: [{ type: "Polygon", coordinates: [ring.map(([x, y]) => [x, y, 0])] }] } }] });
+  assert.equal(o.areas.length, 1);
+  const svy = outlineFromGeoJson({ features: [{ properties: {}, geometry: { type: "Polygon", coordinates: [ring.map(([x, y]) => [x * 200, y * 20000])] } }] });
+  assert.equal(svy.areas.length, 0); assert.match(svy.skipped, /not in longitude\/latitude/);
+});
