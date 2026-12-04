@@ -29,7 +29,6 @@ export async function loadStory(slug, { signal } = {}) {
  * so the weekly slot adds no requests. Cards whose data is missing are removed.
  */
 export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
-  const wk = storyOfWeek(now);
   root.innerHTML = `
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
       <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
@@ -43,13 +42,19 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
           <span class="story-cta">Play the story <span aria-hidden="true">→</span></span>
         </a></li>`).join("")}</ul>
     </section>`;
-  for (const li of root.querySelectorAll(".story-card")) {
-    loadStory(li.dataset.slug, { signal }).then((d) => {
-      if (!d) return li.remove();
-      li.querySelector(".story-thumb").appendChild(thumb(d));
-      if (li.dataset.slug === wk.story.slug) renderWeekly(root.querySelector("#story-week"), wk, d, li);
-    }).catch(() => {});
-  }
+  const loads = [...root.querySelectorAll(".story-card")].map((li) => loadStory(li.dataset.slug, { signal }).then((d) => {
+    if (!d) { li.remove(); return [li.dataset.slug, null]; }
+    li.querySelector(".story-thumb").appendChild(thumb(d));
+    return [li.dataset.slug, d];
+  }).catch(() => [li.dataset.slug, null]));
+  // Pick the weekly story once every card has loaded, skipping any whose data isn't in the build.
+  Promise.all(loads).then((res) => {
+    if (signal?.aborted) return;
+    const have = new Map(res.filter(([, d]) => d));
+    const wk = storyOfWeek(now, STORIES, (s) => have.has(s.slug) && spotlightFor(s, have.get(s.slug)));
+    const card = wk && root.querySelector(`.story-card[data-slug="${wk.story.slug}"]`);
+    if (card) renderWeekly(root.querySelector("#story-week"), wk, have.get(wk.story.slug), card);
+  });
 }
 function renderWeekly(box, { story: s, week }, d, card) {
   const sp = spotlightFor(s, d);

@@ -796,3 +796,17 @@ test("story ?at= with an unknown period falls back to the normal start", async (
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+test("story of the week: if the week's story has no data in the build, the next one in rotation is shown", async () => {
+  const when = "2026-12-04T12:00:00Z";
+  const missing = storyOfWeek(new Date(when)).story.slug;
+  const { p, ctx, errors } = await storyPage({ only: Object.keys(STORY).filter((k) => k !== missing) });
+  await p.clock.setFixedTime(new Date(when));
+  const next = storyOfWeek(new Date(when), undefined, (s) => s.slug !== missing).story;
+  await p.goto(BASE);
+  const card = p.locator("#story-week .week-card");
+  await card.waitFor({ timeout: 15000 });
+  assert.match(await card.getAttribute("href"), new RegExp(`^#/story/${next.slug}\\?at=`));
+  assert.equal(await p.locator(`.story-card[data-slug="${missing}"]`).count(), 0, "missing story's card removed");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

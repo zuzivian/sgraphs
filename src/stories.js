@@ -235,10 +235,18 @@ export function isoWeek(date) {
   const y0 = Date.UTC(d.getUTCFullYear(), 0, 1);
   return { year: d.getUTCFullYear(), week: Math.ceil(((d - y0) / 86400000 + 1) / 7) };
 }
-/** Story of the week: rotates through STORIES by ISO week number. Deterministic. */
-export function storyOfWeek(date = new Date(), stories = STORIES) {
+/**
+ * Story of the week: rotates through STORIES by ISO week number. Deterministic. `ok(story)` says
+ * whether a story can be shown (its data is in this build); if the week's story can't, the next
+ * one in the rotation is used, so the slot never opens a story with no data. null if none can.
+ */
+export function storyOfWeek(date = new Date(), stories = STORIES, ok = () => true) {
   const { year, week } = isoWeek(date);
-  return { story: stories[(week - 1) % stories.length], week, year };
+  for (let k = 0; k < stories.length; k++) {
+    const story = stories[(week - 1 + k) % stories.length];
+    if (ok(story)) return { story, week, year, skipped: k };
+  }
+  return null;
 }
 /** Where a story opens when spotlighted, and its one-line hook; null if its data can't say. */
 export function spotlightFor(story, data) {

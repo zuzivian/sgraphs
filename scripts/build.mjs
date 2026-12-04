@@ -421,18 +421,20 @@ if (!process.env.SKIP_STORIES) {
       log(`gini tables: ${ginis.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
       let gini = null;
       for (const d of ginis.slice(0, 2)) {
-        try { const rows = await fetchAllRows(d.id); gini = { rows, title: d.name, src: d }; log(`gini source: ${d.id} "${d.name}"`); break; }
+        try { const rows = await fetchAllRows(d.id); gini = { rows, title: d.name, src: d }; log(`gini source: ${d.id} "${d.name}" fields=[${rows.fields.join(",")}] first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 500)}`); break; }
         catch (e) { log(`gini ${d.id} unreadable: ${e.message}`); }
       }
       let last = null;
       for (const d of levels.slice(0, 4)) {
         const rows = await fetchAllRows(d.id);
+        log(`trying ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}]`);
+        log(`  first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 700)}`);
         try {
           const story = buildIncome({ rows, title: d.name }, gini);
           story.sources = [{ id: d.id, name: d.name, agency: d.agency }, ...(gini && story.stats.gini ? [{ id: gini.src.id, name: gini.src.name, agency: gini.src.agency, role: "Gini coefficient" }] : [])];
           story.facts.realChangeTables = changes.filter((x) => incomeMeasure(x.name).real).length;
           log(`income source: ${d.id} "${d.name}"`);
-          log(`measure: ${JSON.stringify(story.facts.measure)}; section used: "${story.stats.section}"`);
+          log(`layout: ${story.stats.layout}; measure: ${JSON.stringify(story.facts.measure)}; section used: "${story.stats.section}"`);
           log(`sections: ${story.stats.sections.join(" | ")}; other rows: ${story.stats.others.join(" | ") || "none"}`);
           log(story.stats.gini ? `gini series used: ${story.stats.gini.chosen.join(" | ")}; not drawn: ${story.stats.gini.dropped.join(" | ") || "none"}; years before the income table: ${story.stats.gini.yearsBefore}${story.facts.gini.scaled ? "; published as 0-100, divided by 100" : ""}` : "gini: none (story has one panel)");
           log(`missing years: ${story.facts.missingYears.join(", ") || "none"}`);

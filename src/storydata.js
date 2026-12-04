@@ -664,6 +664,28 @@ export function buildLfpr(rows) {
 }
 
 // ---------- household income by decile + Gini ----------
+/**
+ * Series from a table in any of the three layouts: SingStat wide (a label column + period
+ * columns), long (period + label columns + one value), or one row per period with a column per
+ * measure (each numeric column becomes a series named after it). Pure.
+ */
+export function columnSeries(rows) {
+  const fields = rows.fields.filter((f) => f !== "_id");
+  if (detectWide(fields)) return seriesTable(rows);
+  const sample = rows.records.slice(0, 200);
+  const share = (f, test) => sample.filter((r) => test(r[f])).length / (sample.length || 1);
+  const period = fields.find((f) => share(f, (v) => parsePeriod(v)) >= 0.6);
+  const nums = fields.filter((f) => f !== period && share(f, (v) => toNumber(v) != null) >= 0.6);
+  const texts = fields.filter((f) => f !== period && !nums.includes(f));
+  if (!period || nums.length < 2 || texts.length) return seriesTable(rows);
+  const series = new Map();
+  let grain = null;
+  for (const r of rows.records) {
+    const p = parsePeriod(r[period]); if (!p) continue; grain ??= p.grain;
+    for (const f of nums) { const n = toNumber(r[f]); if (n == null) continue; if (!series.has(f)) series.set(f, new Map()); series.get(f).set(p.t, n); }
+  }
+  return { series, grain, shape: "columns", periodField: period };
+}
 const ORD = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 /**
  * Decile number (1-10) named by a row label, else null. Accepts "1st", "1st Decile", "Decile 1",
@@ -687,11 +709,50 @@ export function decileOf(label) {
  * CPF Contributions") and then its deciles; a long table carries the section in other columns.
  * Returns { grain, sections: Map(section -> Map(decile -> Map(t -> value))), others: [labels] }.
  */
+/**
+ * Decile named by a column id, e.g. "IncomeDecile1_1st_10thPercentile2" -> 1,
+ * "IncomeDecile1_91st_100thPercentile" -> 10, "decile_3" -> 3. Pure.
+ */
+export function decileOfColumn(id) {
+  const l = String(id ?? "").toLowerCase();
+  let m;
+  if ((m = l.match(/(\d+)(?:st|nd|rd|th)[_\s-]+(\d+)(?:st|nd|rd|th)/))) { const lo = +m[1], hi = +m[2]; return hi % 10 === 0 && hi <= 100 && lo === hi - 9 ? hi / 10 : null; }
+  if ((m = l.match(/decile[_\s-]*(\d{1,2})$/)) && +m[1] >= 1 && +m[1] <= 10) return +m[1];
+  return decileOf(l.replace(/_/g, " "));
+}
 export function decileSections(rows) {
   const sections = new Map(), others = [];
   let grain = null;
   const put = (sec, d, s) => { if (!sections.has(sec)) sections.set(sec, new Map()); if (!sections.get(sec).has(d)) sections.get(sec).set(d, s); };
-  const wide = detectWide(rows.fields.filter((f) => f !== "_id"));
+  // Deciles as columns, one row per year (data.gov.sg's own CSV layout for some SingStat tables):
+  // the period is whichever other column holds years; any remaining text columns name a section.
+  const fields = rows.fields.filter((f) => f !== "_id");
+  const decCols = fields.map((f) => [f, decileOfColumn(f)]).filter(([, d]) => d != null);
+  if (new Set(decCols.map(([, d]) => d)).size === 10) {
+    const rest = fields.filter((f) => !decCols.some(([c]) => c === f));
+    const sample = rows.records.slice(0, 200);
+    const share = (f, test) => sample.filter((r) => test(r[f])).length / (sample.length || 1);
+    const period = rest.find((f) => share(f, (v) => parsePeriod(v)) >= 0.6);
+    if (!period) throw new Error(`deciles are columns but no column holds periods (columns: ${fields.join(",")}; first row: ${JSON.stringify(rows.records[0] || {}).slice(0, 300)})`);
+    const label = rest.filter((f) => f !== period && share(f, (v) => v != null && v !== "" && toNumber(v) == null && !parsePeriod(v)) >= 0.8);
+    others.push(...rest.filter((f) => f !== period && !label.includes(f)).map((f) => `column ${f} (not a decile; ignored)`));
+    for (const r of rows.records) {
+      const p = parsePeriod(r[period]);
+      if (!p) continue;
+      grain ??= p.grain;
+      const sec = label.map((f) => String(r[f]).trim()).join(" · ");
+      for (const [c, d] of decCols) {
+        const n = toNumber(r[c]);
+        if (n == null) continue;
+        if (!sections.has(sec)) sections.set(sec, new Map());
+        const m = sections.get(sec);
+        if (!m.has(d)) m.set(d, new Map());
+        m.get(d).set(p.t, n);
+      }
+    }
+    return { grain, sections, others, layout: `deciles as columns, period in "${period}"${label.length ? `, sections from ${label.join(", ")}` : ""}` };
+  }
+  const wide = detectWide(fields);
   if (wide) {
     const recs = rows.records.slice().sort((a, b) => (Number(a._id) || 0) - (Number(b._id) || 0));
     let header = "";
@@ -733,7 +794,7 @@ const DRAWN_DECILES = [1, 3, 5, 7, 9, 10];
  * to the last with income data is a period; missing years are null (lines break, not bridge).
  */
 export function buildIncome(income, gini = null) {
-  const { grain, sections, others } = decileSections(income.rows);
+  const { grain, sections, others, layout = "deciles as rows" } = decileSections(income.rows);
   if (grain !== "year") throw new Error(`expected annual series, got ${grain}`);
   const full = [...sections].filter(([, m]) => m.size === 10);
   if (!full.length) throw new Error(`no section with all 10 deciles (sections: ${[...sections].map(([k, m]) => `"${k}" ${m.size}`).join(", ") || "none"}; other rows: ${others.slice(0, 4).join(" | ")})`);
@@ -764,9 +825,9 @@ export function buildIncome(income, gini = null) {
     from: periods[fi], to: periods[li], section, measure, missingYears: missingYears(kept), drawn: DRAWN_DECILES,
     deciles, fastest: byGrowth[0], slowest: byGrowth.at(-1), ratio10to1: [r101(fi), r101(li)],
   };
-  const stats = { periods: periods.length, entities: 10, section, sections: [...sections].map(([k, m]) => `${k || "(no header)"}: ${m.size} deciles`), others, gini: null };
+  const stats = { periods: periods.length, entities: 10, layout, section, sections: [...sections].map(([k, m]) => `${k || "(no header)"}: ${m.size} deciles`), others, gini: null };
   if (gini) {
-    const G = seriesTable(gini.rows);
+    const G = columnSeries(gini.rows);
     if (G.grain !== "year") throw new Error(`Gini: expected annual series, got ${G.grain}`);
     const keys = [...G.series.keys()];
     const plain = keys.filter((k) => !/oecd|equivalen/i.test(k));

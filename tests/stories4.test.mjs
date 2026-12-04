@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decileOf, decileSections, incomeMeasure, buildIncome } from "../src/storydata.js";
+import { decileOf, decileOfColumn, decileSections, incomeMeasure, buildIncome, columnSeries } from "../src/storydata.js";
 import { STORIES, isoWeek, storyOfWeek, spotlightFor, storyBySlug } from "../src/stories.js";
 import { incomeTables } from "./fixtures/story-tables.mjs";
 import { storyFixtures } from "./fixtures/stories-json.mjs";
@@ -95,4 +95,32 @@ test("every story has a spotlight: a real period of its data and a hook built fr
     assert.doesNotMatch(sp.hook, /undefined|NaN|null/, s.slug);
   }
   assert.equal(spotlightFor(STORIES[0], { periods: [], facts: null, entities: [] }), null, "no data, no spotlight");
+});
+
+test("storyOfWeek skips stories whose data isn't in the build, in rotation order", () => {
+  const when = new Date("2026-12-04T12:00:00Z"); // week 49 -> STORIES[0]
+  const first = storyOfWeek(when).story;
+  const next = storyOfWeek(when, STORIES, (s) => s.slug !== first.slug);
+  assert.equal(next.story.slug, STORIES[1].slug); assert.equal(next.skipped, 1);
+  assert.equal(storyOfWeek(when, STORIES, () => false), null);
+});
+test("income: deciles as columns, one row per year (data.gov.sg's real layout)", () => {
+  const cols = ["IncomeDecile1_1st_10thPercentile2", ...[2, 3, 4, 5, 6, 7, 8, 9].map((d) => `IncomeDecile1_${(d - 1) * 10 + 1}${d === 3 ? "st" : d === 2 ? "th" : "st"}_${d * 10}thPercentile`), "IncomeDecile1_91st_100thPercentile"];
+  cols[1] = "IncomeDecile1_11th_20thPercentile";
+  assert.deepEqual(cols.map(decileOfColumn), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.equal(decileOfColumn("Dollar"), null); assert.equal(decileOfColumn("Total"), null);
+  const records = [];
+  for (let y = 2000; y <= 2025; y++) if (y !== 2004) records.push({ _id: y, Dollar: String(y), Total: "9000", ...Object.fromEntries(cols.map((c, i) => [c, String((i + 1) * 1000 + (y - 2000) * 50)])) });
+  const rows = { fields: ["Dollar", "Total", ...cols], records };
+  const sec = decileSections(rows);
+  assert.match(sec.layout, /deciles as columns, period in "Dollar"/);
+  assert.deepEqual(sec.others, ["column Total (not a decile; ignored)"]);
+  const gini = { fields: ["year", "gini_from_work", "gini_after_transfers_taxes"], records: records.map((r) => ({ year: r.Dollar, gini_from_work: "0.450", gini_after_transfers_taxes: "0.410" })) };
+  assert.equal(columnSeries(gini).series.size, 2);
+  const s = buildIncome({ rows, title: TITLE }, { rows: gini, title: "Gini Coefficient" });
+  assert.equal(s.periods[0], "2000"); assert.equal(s.periods.at(-1), "2025");
+  assert.deepEqual(s.facts.missingYears, [2004]);
+  assert.equal(s.panels[0].series[0].values[0], 1000);
+  assert.deepEqual(s.panels[1].series.map((x) => x.label), ["From work", "After transfers"]);
+  assert.throws(() => decileSections({ fields: cols, records: [{ [cols[0]]: "1" }] }), /no column holds periods.*first row/);
 });
