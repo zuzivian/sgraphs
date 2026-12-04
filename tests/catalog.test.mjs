@@ -67,3 +67,60 @@ test("parseDatasetMeta is defensive", () => {
   assert.deepEqual([m.id, m.name, m.agency, m.updated], ["d_q", "X", "Y", "2026-01-01"]);
   assert.equal(parseDatasetMeta({ code: 0, data: { title: "T" } }, "d").agency, "Unknown agency");
 });
+
+test("queue: user requests jump ahead of low-priority card requests", async () => {
+  const { getJSON } = await import("../src/api.js");
+  const order = [];
+  globalThis.fetch = async (url) => { order.push(String(url)); return new Response("{}"); };
+  const lows = [1, 2, 3].map((i) => getJSON(`https://x/card${i}`, { low: true }));
+  const high = getJSON("https://x/rows");
+  await Promise.all([...lows, high]);
+  assert.equal(order[0], "https://x/card1", "already running");
+  assert.equal(order[1], "https://x/rows", "user request next");
+});
+test("queue: aborted requests are skipped without fetching", async () => {
+  const { getJSON } = await import("../src/api.js");
+  const order = [];
+  globalThis.fetch = async (url) => { order.push(String(url)); return new Response("{}"); };
+  const ctl = new AbortController();
+  const a = getJSON("https://x/a");
+  const b = getJSON("https://x/b", { signal: ctl.signal, low: true });
+  ctl.abort();
+  await a;
+  await assert.rejects(b, { name: "AbortError" });
+  assert.deepEqual(order, ["https://x/a"]);
+});
+
+test("loadRows asks for newest rows first and labels a big table's window as latest", async () => {
+  const { loadRows } = await import("../src/api.js");
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    const u = new URL(String(url));
+    const offset = Number(u.searchParams.get("offset")), limit = Number(u.searchParams.get("limit"));
+    const records = Array.from({ length: limit }, (_, i) => ({ _id: 246305 - offset - i, month: "2026-11", resale_price: "500000" }));
+    return new Response(JSON.stringify({ success: true, result: { fields: [{ id: "_id" }, { id: "month" }, { id: "resale_price" }], records, total: 246305 } }));
+  };
+  const d = await loadRows("d_big");
+  assert.ok(urls.every((u) => u.includes("sort=_id%20desc")), urls[0]);
+  assert.equal(d.records.length, CONFIG.maxRows);
+  assert.equal(d.window, "latest");
+  assert.equal(d.truncated, true);
+});
+test("loadRows falls back to default order if the API rejects sort", async () => {
+  const { loadRows } = await import("../src/api.js");
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    if (String(url).includes("sort=")) return new Response(JSON.stringify({ success: false, error: { message: "bad sort" } }), { status: 409 });
+    return new Response(JSON.stringify({ success: true, result: { fields: [{ id: "a" }], records: Array.from({ length: 2500 }, () => ({ a: "1" })), total: 99999 } }));
+  };
+  const d = await loadRows("d_nosort");
+  assert.equal(d.window, "first");
+  assert.ok(urls[0].includes("sort=") && !urls[1].includes("sort="));
+});
+test("loadRows on a small table: window is all", async () => {
+  const { loadRows } = await import("../src/api.js");
+  globalThis.fetch = async () => new Response(JSON.stringify({ success: true, result: { fields: [{ id: "a" }], records: [{ a: "1" }, { a: "2" }], total: 2 } }));
+  assert.equal((await loadRows("d_small")).window, "all");
+});

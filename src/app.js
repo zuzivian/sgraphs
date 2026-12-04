@@ -2,22 +2,26 @@ import { CONFIG } from "./config.js";
 import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta } from "./api.js";
 import {
   isChartable, buildIndex, search, inferSpec, buildSeries, detectWide, wideToLong,
-  humanize, guessUnit, formatNumber, formatPeriod, profileColumns,
+  humanize, guessUnit, formatNumber, formatPeriod, profileColumns, formatBytes,
 } from "./parse.js";
 import { renderChart } from "./chart.js";
+import { renderShelves, readyCards } from "./cards.js";
+import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, download, svgToPNG } from "./research.js";
+import { FEATURED } from "./featured.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const view = $("#view");
 
-const state = { datasets: [], byId: new Map(), index: [], loading: true, error: null, progress: null, fetchedAt: null };
+const state = { metaById: new Map(), datasets: [], byId: new Map(), index: [], loading: true, error: null, progress: null, fetchedAt: null };
 let routeCtl = null;
 let chartCleanup = null;
 
 // ---------- catalogue ----------
 const catalogCtl = new AbortController();
 function setCatalog(list) {
-  state.datasets = list.filter(isChartable);
+  state.datasets = list.filter((d) => isChartable(d) && !d.deprecated);
+  state.deprecated = list.filter((d) => isChartable(d) && d.deprecated);
   state.byId = new Map(state.datasets.map((d) => [d.id, d]));
   state.index = buildIndex(state.datasets);
 }
@@ -57,6 +61,7 @@ function syncTitle() {
   if (!m || !$("#ds-title") || $("#ds-title").dataset.filled) return;
   $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
   $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
+  renderResearch(r.id, lastRows.id === r.id ? lastRows.data : undefined);
 }
 
 // ---------- routing ----------
@@ -84,6 +89,7 @@ window.addEventListener("hashchange", render);
 
 // ---------- home ----------
 let homeMounted = false;
+let homeCtl = null;
 function renderHome(r) {
   routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
   const q = r.params.get("q") || "";
@@ -93,7 +99,7 @@ function renderHome(r) {
     view.innerHTML = `
       <section class="hero">
         <h1>Singapore’s open data, <em>charted</em>.</h1>
-        <p class="lede">Search thousands of public datasets and see them as clean, shareable charts.</p>
+        <p class="lede">Start with a few datasets worth a look, or search thousands of them and see each as a clean, shareable chart.</p>
         <form class="searchbar" role="search" onsubmit="return false">
           <label for="q" class="sr-only">Search datasets and agencies</label>
           <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -101,13 +107,24 @@ function renderHome(r) {
           <kbd aria-hidden="true">/</kbd>
         </form>
         <div class="filters">
-          <label for="agency">Agency</label>
+          <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
+          <a class="btn" href="#/?all=1" id="browse-all">Browse all datasets</a>
+          <label for="agency" class="agency-label">Agency</label>
           <select id="agency"><option value="">All agencies</option></select>
         </div>
       </section>
       <p class="status" id="status" role="status" aria-live="polite"></p>
-      <section aria-labelledby="results-h"><h2 id="results-h" class="section-h"></h2><ol class="results" id="results"></ol></section>`;
+      <div id="shelves" class="shelves"></div>
+      <section aria-labelledby="results-h" id="results-section"><h2 id="results-h" class="section-h"></h2><ol class="results" id="results"></ol></section>`;
     homeMounted = true;
+    homeCtl?.abort();
+    homeCtl = new AbortController();
+    renderShelves($("#shelves"), { signal: homeCtl.signal });
+    $("#surprise").addEventListener("click", () => {
+      // Only datasets whose card loaded and charted; fall back to the whole featured list.
+      const pool = readyCards.size ? [...readyCards] : FEATURED.map((f) => f.id);
+      location.hash = `#/d/${pool[Math.floor(Math.random() * pool.length)]}`;
+    });
     const input = $("#q");
     let t;
     input.addEventListener("input", () => {
@@ -128,6 +145,11 @@ function refreshHome() {
   if (r.name !== "home" || !$("#results")) return;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
+  // Featured shelves are the default; searching, filtering or "browse all" shows the list.
+  const browsing = Boolean(q.trim() || agency || r.params.has("all"));
+  $("#shelves").hidden = browsing;
+  $("#results-section").hidden = !browsing;
+  $("#browse-all").hidden = browsing;
 
   // agency options
   const sel = $("#agency");
@@ -140,14 +162,16 @@ function refreshHome() {
   }
   sel.value = agency;
 
-  let pool = state.datasets;
+  // Deprecated datasets are left out of default search; ?deprecated=1 includes them.
+  const withDep = r.params.get("deprecated") === "1";
+  let pool = withDep ? state.datasets.concat(state.deprecated || []) : state.datasets;
   if (agency) pool = pool.filter((d) => d.agency === agency);
   let list, heading;
   if (q.trim()) {
-    list = search(agency ? buildIndex(pool) : state.index, q, 80);
+    list = search(agency || withDep ? buildIndex(pool) : state.index, q, 80);
     heading = `${list.length === 80 ? "Top 80" : list.length} result${list.length === 1 ? "" : "s"} for “${esc(q)}”`;
   } else {
-    list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, 30);
+    list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, r.params.has("all") ? 120 : 30);
     heading = agency ? `Recently updated from ${esc(agency)}` : "Recently updated";
   }
 
@@ -164,7 +188,9 @@ function refreshHome() {
       <button type="button" class="btn" id="more">Load more datasets</button>${state.error ? ` <span class="err">${esc(state.error)}</span>` : ""}`;
     $("#more").onclick = loadMore;
   } else {
-    status.textContent = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.`;
+    const dep = state.deprecated?.length || 0;
+    status.innerHTML = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.` +
+      (dep ? ` ${withDep ? `Including ${dep} deprecated. <a href="#/${depLink(false)}">Hide them</a>` : `${dep} deprecated hidden. <a href="#/${depLink(true)}">Show them</a>`}` : "");
   }
 
   $("#results-h").innerHTML = state.datasets.length || !state.loading ? heading : "";
@@ -175,9 +201,16 @@ function refreshHome() {
   }
   ol.innerHTML = list.map((d) => `
     <li><a class="card" href="#/d/${esc(d.id)}">
-      <span class="card-title">${highlight(d.name, q)}</span>
+      <span class="card-title">${highlight(d.name, q)}${d.deprecated ? ` <span class="badge">Deprecated</span>` : ""}</span>
       <span class="card-meta"><span class="agency">${highlight(d.agency, q)}</span>${d.updated ? `<span>Updated ${esc(fmtDate(d.updated))}</span>` : ""}</span>
     </a></li>`).join("") || (state.loading ? skeleton(6) : "");
+}
+
+function depLink(on) {
+  const p = parseHash().params;
+  on ? p.set("deprecated", "1") : p.delete("deprecated");
+  const qs = p.toString();
+  return qs ? "?" + qs : "";
 }
 
 function highlight(text, q) {
@@ -192,6 +225,7 @@ const fmtDate = (s) => { const d = new Date(s); return Number.isNaN(+d) ? s : d.
 // ---------- dataset ----------
 async function renderDataset(r) {
   homeMounted = false;
+  homeCtl?.abort();
   routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
   const ctl = (routeCtl = new AbortController());
   const meta = state.byId.get(r.id);
@@ -216,14 +250,57 @@ async function renderDataset(r) {
         <p class="sr-only" data-live aria-live="polite"></p>
       </div>
       <p class="note" id="note"></p>
+      <div class="export" id="export" hidden role="group" aria-label="Download this chart">
+        <span class="export-label">Download</span>
+        <button type="button" class="btn small" data-export="png">PNG</button>
+        <button type="button" class="btn small" data-export="svg">SVG</button>
+        <button type="button" class="btn small" data-export="chart-csv">Chart data (CSV)</button>
+        <button type="button" class="btn small" data-export="rows-csv">Loaded rows (CSV)</button>
+      </div>
       <details class="table-view" id="table-view"><summary>View as table</summary><div id="table"></div></details>
+    </section>
+    <section class="research" aria-labelledby="research-h">
+      <h2 id="research-h" class="section-h">For researchers</h2>
+      <div class="research-grid">
+        <div class="r-card"><h3>Provenance</h3><dl class="prov" id="prov"></dl></div>
+        <div class="r-card"><h3>Cite this</h3><p class="cite" id="cite"></p>
+          <button type="button" class="btn small" id="copy-cite">Copy citation</button></div>
+        <div class="r-card"><h3>Use the API</h3>
+          <p class="r-note">First 100 rows from the official endpoint. No key needed for light use; rate limits apply.</p>
+          <pre class="code" tabindex="0" aria-label="API URL"><code id="api-url"></code></pre>
+          <details><summary>curl</summary><pre class="code" tabindex="0"><code id="api-curl"></code></pre></details>
+          <details><summary>Python</summary><pre class="code" tabindex="0"><code id="api-py"></code></pre></details>
+          <button type="button" class="btn small" id="copy-api">Copy URL</button></div>
+      </div>
     </section>`;
+  renderResearch(r.id);
+  const copy = async (btn, text, done) => {
+    try { await navigator.clipboard.writeText(text); btn.textContent = done; }
+    catch { prompt("Copy this", text); }
+  };
+  $("#copy-cite").onclick = (e) => copy(e.currentTarget, $("#cite").textContent, "Citation copied");
+  $("#copy-api").onclick = (e) => copy(e.currentTarget, $("#api-url").textContent, "URL copied");
   $("#ds-title").focus({ preventScroll: true });
   $("#share").onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $("#share").textContent = "Link copied"; }
     catch { prompt("Copy this link", location.href); }
     setTimeout(() => { const b = $("#share"); if (b) b.textContent = "Copy link"; }, 2000);
   };
+
+  // Full metadata (size, deprecation, coverage; title for deep links outside the loaded
+  // catalogue): one low-priority request,
+  // queued behind the rows. Runs even if the rows fail, so provenance still shows.
+  {
+    loadDatasetMeta(r.id, { signal: ctl.signal, low: true }).then((m) => {
+      if (!m || ctl.signal.aborted || !$("#ds-title")) return;
+      state.metaById.set(r.id, m);
+      renderResearch(r.id, lastRows.id === r.id ? lastRows.data : undefined);
+      if (m.deprecated && !$("#dep-note")) $(".ds-head .ds-meta").insertAdjacentHTML("afterend", `<p class="dep-note" id="dep-note" role="note">data.gov.sg marks this dataset as <strong>deprecated</strong>. Check its official page for a newer version.</p>`);
+      if ($("#ds-title").dataset.filled) return;
+      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
+      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
+    }).catch(() => {});
+  }
 
   let data;
   try {
@@ -238,15 +315,7 @@ async function renderDataset(r) {
   }
   if (ctl.signal.aborted) return;
   syncTitle();
-  // Deep link to a dataset the loaded catalogue doesn't have: look it up by id (one request).
-  if (!state.byId.get(r.id) && !$("#ds-title")?.dataset.filled) {
-    loadDatasetMeta(r.id, { signal: ctl.signal }).then((m) => {
-      if (!m || ctl.signal.aborted || !$("#ds-title") || $("#ds-title").dataset.filled) return;
-      $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
-      $(".eyebrow").textContent = m.agency; document.title = `${m.name} · SGraphs`;
-    }).catch(() => {});
-  }
-
+  renderResearch(r.id, data);
   // Reshape wide (period-as-column) tables into long form.
   let records = data.records, fields = data.fields;
   const wide = detectWide(fields);
@@ -282,20 +351,29 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   if (p.has("s")) spec.series = fields.includes(p.get("s")) && spec.xKind === "time" ? p.get("s") : "";
   if (["sum", "mean", "count"].includes(p.get("agg"))) spec.agg = p.get("agg");
   spec.type = spec.xKind === "category" ? "bar" : (["line", "bar"].includes(p.get("type")) ? p.get("type") : "line");
+  // Compare: overlay a second numeric column (time charts only). Different columns may have
+  // different units, so comparing always indexes both to 100: one axis, never two.
+  const cmp = spec.xKind === "time" && numericCols.includes(p.get("cmp")) && p.get("cmp") !== spec.y ? p.get("cmp") : "";
+  const idx = spec.xKind === "time" && (Boolean(cmp) || p.get("idx") === "1");
+  if (cmp) spec.series = "";
 
   const label = (id) => (wide && id === "series" ? humanize(wide.labelField) : humanize(id));
   const opt = (id, cur) => `<option value="${esc(id)}"${id === cur ? " selected" : ""}>${esc(label(id))}</option>`;
   $("#controls").innerHTML = !numericCols.length ? "" : `
     <div class="field"><label for="c-y">Value</label><select id="c-y">${numericCols.map((c) => opt(c, spec.y)).join("")}</select></div>
     <div class="field"><label for="c-x">Across</label><select id="c-x">${[...timeCols, ...catCols].filter((c, i, a) => a.indexOf(c) === i && c !== spec.y).map((c) => opt(c, spec.x)).join("")}</select></div>
-    ${spec.xKind === "time" ? `<div class="field"><label for="c-s">Split by</label><select id="c-s"><option value="">None</option>${catCols.filter((c) => c !== spec.x).map((c) => opt(c, spec.series)).join("")}</select></div>` : ""}
+    ${spec.xKind === "time" ? `<div class="field"><label for="c-s">Split by</label><select id="c-s"${cmp ? " disabled" : ""}><option value="">None</option>${catCols.filter((c) => c !== spec.x).map((c) => opt(c, spec.series)).join("")}</select></div>` : ""}
     <div class="field"><label for="c-agg">Combine rows</label><select id="c-agg">${[["sum", "Sum"], ["mean", "Average"], ["count", "Count rows"]].map(([v, t]) => `<option value="${v}"${v === spec.agg ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+    ${spec.xKind === "time" && numericCols.length > 1 ? `<div class="field"><label for="c-cmp">Compare with</label><select id="c-cmp"><option value="">None</option>${numericCols.filter((c) => c !== spec.y).map((c) => opt(c, cmp)).join("")}</select></div>` : ""}
+    ${spec.xKind === "time" ? `<div class="field check"><label><input type="checkbox" id="c-idx"${idx ? " checked" : ""}${cmp ? " disabled" : ""}> Index (first = 100)</label></div>` : ""}
     ${spec.xKind === "time" ? `<div class="field seg" role="radiogroup" aria-label="Chart type">${["line", "bar"].map((t) => `<label><input type="radio" name="c-type" value="${t}"${spec.type === t ? " checked" : ""}><span>${t === "line" ? "Line" : "Columns"}</span></label>`).join("")}</div>` : ""}`;
   const update = (k, v) => { const q = parseHash().params; v ? q.set(k, v) : q.delete(k); setParams(q); drawFor(r, records, fields, prof, auto, data, wide); };
   $("#c-y")?.addEventListener("change", (e) => update("y", e.target.value));
   $("#c-x")?.addEventListener("change", (e) => { const q = parseHash().params; q.delete("s"); setParams(q); update("x", e.target.value); });
   $("#c-s")?.addEventListener("change", (e) => update("s", e.target.value || ""));
   $("#c-agg")?.addEventListener("change", (e) => update("agg", e.target.value));
+  $("#c-cmp")?.addEventListener("change", (e) => update("cmp", e.target.value));
+  $("#c-idx")?.addEventListener("change", (e) => update("idx", e.target.checked ? "1" : ""));
   document.querySelectorAll("input[name=c-type]").forEach((i) => i.addEventListener("change", (e) => update("type", e.target.value)));
   if (p.has("s") && !spec.series) { /* explicit none */ }
 
@@ -305,14 +383,25 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
     renderTable(fields, records.slice(0, 50), label);
     return;
   }
-  const built = buildSeries(records, spec);
+  let built = buildSeries(records, spec);
+  if (cmp) {
+    const second = buildSeries(records, { ...spec, y: cmp });
+    built = { ...built, series: [{ ...built.series[0], name: label(spec.y) }, { ...second.series[0], name: label(cmp) }].filter((x) => x.points), foldedSeries: 0 };
+  }
+  let indexDropped = 0;
+  if (idx) {
+    const before = built.series.length;
+    built = { ...built, series: built.series.map((x) => { const pts = indexSeries(x.points); return pts && { ...x, points: pts }; }).filter(Boolean) };
+    indexDropped = before - built.series.length;
+  }
   const pts = built.series.reduce((a, s) => a + s.points.length, 0);
   if (!pts) { state_.textContent = "Nothing to plot with these settings. Try another value or column."; $("#chart").innerHTML = ""; return; }
   state_.innerHTML = "";
   state_.hidden = true;
 
-  const unit = guessUnit(spec.y);
-  const yLabel = label(spec.y) + (spec.agg === "mean" ? " (average)" : spec.agg === "count" ? " (rows)" : "");
+  const unit = idx ? "" : guessUnit(spec.y);
+  const aggNote = spec.agg === "mean" ? " (average)" : spec.agg === "count" ? " (rows)" : "";
+  const yLabel = idx ? `Index, first value = 100${cmp ? "" : ` · ${label(spec.y)}${aggNote}`}` : label(spec.y) + aggNote;
   const xLabel = label(spec.x);
   const describe = built.kind === "time"
     ? `${spec.type === "bar" ? "Column" : "Line"} chart of ${yLabel} by ${xLabel}, ${built.series[0].points[0].label} to ${built.series[0].points.at(-1).label}${built.series.length > 1 ? `, ${built.series.length} series split by ${label(spec.series)}` : ""}.`
@@ -326,10 +415,14 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
   chartCleanup = renderChart(holder, built, { type: spec.type, unit, describe });
 
   const notes = [];
-  if (data.truncated) notes.push(`Showing the first ${data.records.length.toLocaleString()} of ${data.total.toLocaleString()} rows; download the CSV for the full set.`);
+  if (data.truncated) notes.push(data.window === "latest"
+    ? `Showing the ${data.records.length.toLocaleString()} most recently added of ${data.total.toLocaleString()} rows; download the CSV for the full set.`
+    : `Showing the first ${data.records.length.toLocaleString()} of ${data.total.toLocaleString()} rows; download the CSV for the full set.`);
   if (built.foldedSeries > 0) notes.push(`${built.foldedSeries} smaller series hidden; showing the ${built.series.length} largest.`);
   if (built.truncated) notes.push("Showing the 20 largest categories.");
   if (wide) notes.push("This table lists periods as columns; it has been reshaped to chart over time.");
+  if (cmp) notes.push(`Comparing ${label(spec.y)} with ${label(cmp)}: both are indexed so different units share one axis.`);
+  if (indexDropped) notes.push(`${indexDropped} series without a positive starting value can't be indexed and are hidden.`);
   $("#note").textContent = notes.join(" ");
 
   // Accessible table of exactly what's plotted.
@@ -337,7 +430,64 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
     ? [...new Set(built.series.flatMap((s) => s.points.map((q) => q.x)))].sort((a, b) => a - b).map((x) => [formatPeriod(x, built.grain), ...built.series.map((s) => formatNumber(s.points.find((q) => q.x === x)?.y))])
     : built.series[0].points.map((q) => [q.label, formatNumber(q.y)]);
   const heads = [xLabel, ...(built.series.length > 1 ? built.series.map((s) => s.name) : [yLabel])];
+  wireExport(r.id, { heads, rawRows: built.kind === "time"
+      ? [...new Set(built.series.flatMap((s) => s.points.map((q) => q.x)))].sort((a, b) => a - b).map((x) => [formatPeriod(x, built.grain), ...built.series.map((s) => s.points.find((q) => q.x === x)?.y ?? "")])
+      : built.series[0].points.map((q) => [q.label, q.y]),
+    records: data.records, fields: data.fields, yLabel });
   $("#table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Chart data"><table><caption class="sr-only">${esc(describe)}</caption><thead><tr>${heads.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${tRows.map((row) => `<tr>${row.map((c, i) => (i ? `<td>${esc(c)}</td>` : `<th scope="row">${esc(c)}</th>`)).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+let lastRows = {};
+/** Provenance, citation and API panels. Safe to call repeatedly as metadata and rows arrive. */
+function renderResearch(id, data) {
+  if (!$("#prov")) return;
+  if (data) lastRows = { id, data };
+  const m = { id, ...(state.byId.get(id) || state.deprecated?.find((d) => d.id === id) || {}), ...Object.fromEntries(Object.entries(state.metaById.get(id) || {}).filter(([, v]) => v != null && v !== "" && v !== "Unknown agency")) };
+  const cov = m.coverageStart || m.coverageEnd ? `${m.coverageStart ? fmtDate(m.coverageStart) : "?"} – ${m.coverageEnd ? fmtDate(m.coverageEnd) : "?"}` : "Not stated";
+  const rows = data ? `${data.total.toLocaleString("en-SG")}${data.truncated ? ` (${data.window === "latest" ? "latest" : "first"} ${data.records.length.toLocaleString("en-SG")} loaded here)` : ""}` : "…";
+  const item = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  $("#prov").innerHTML = [
+    item("Agency", esc(m.agency || "…")),
+    item("Last updated", m.updated ? esc(fmtDate(m.updated)) : "…"),
+    item("Dataset ID", `<code>${esc(id)}</code>`),
+    item("Coverage", esc(cov)),
+    item("Rows", esc(rows)),
+    ...(m.size ? [item("Size", esc(formatBytes(m.size)))] : []),
+    ...(m.deprecated ? [item("Status", "Deprecated on data.gov.sg")] : []),
+    item("Official page", `<a href="${esc(CONFIG.datasetPage(id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>`),
+    item("Licence", `<a href="https://data.gov.sg/open-data-licence" target="_blank" rel="noopener">Singapore Open Data Licence v1.0</a>`),
+  ].join("");
+  $("#cite").textContent = citeAPA({ id, name: m.name, agency: m.agency, updated: m.updated });
+  const api = apiSnippets(id);
+  $("#api-url").textContent = api.url;
+  $("#api-curl").textContent = api.curl;
+  $("#api-py").textContent = api.python;
+}
+
+/** Hook up PNG/SVG/CSV downloads for the chart currently drawn. */
+function wireExport(id, { heads, rawRows, records, fields }) {
+  const box = $("#export");
+  if (!box) return;
+  box.hidden = false;
+  const m = state.byId.get(id) || state.metaById.get(id) || {};
+  const base = fileBase(m.name, id);
+  const accessed = new Date().toISOString().slice(0, 10);
+  const source = `Source: ${m.agency ? m.agency + ", " : ""}data.gov.sg (${id}), accessed ${accessed}. Singapore Open Data Licence v1.0. Chart: SGraphs.`;
+  box.onclick = async (e) => {
+    const kind = e.target.closest("[data-export]")?.dataset.export;
+    if (!kind) return;
+    const svgEl = $("#chart svg.chart");
+    try {
+      if (kind === "chart-csv") download(`${base}-chart.csv`, toCSV(heads, rawRows), "text/csv");
+      else if (kind === "rows-csv") download(`${base}-rows.csv`, toCSV(fields, records.map((r) => fields.map((f) => r[f]))), "text/csv");
+      else if (svgEl) {
+        const title = $("#ds-title").textContent + ($(".axis-title") ? ` · ${$(".axis-title").textContent}` : "");
+        const svg = chartToSVG(svgEl, { title, source });
+        if (kind === "svg") download(`${base}.svg`, svg, "image/svg+xml");
+        else download(`${base}.png`, await svgToPNG(svg), "image/png");
+      }
+    } catch (err) { $("#note").textContent = `Export failed: ${err.message}`; }
+  };
 }
 
 function renderTable(fields, rows, label) {

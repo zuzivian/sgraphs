@@ -28,7 +28,7 @@ every data.gov.sg request is answered from `tests/fixtures/`.
 `npm run build` writes a self-contained static site to **`dist/`**. Host that folder
 anywhere static. There's no server code, no environment variables and no secrets.
 
-The build does two network steps, and neither fails the build:
+The build does three network steps, and none of them fails the build:
 
 1. **Catalogue snapshot.** It pages through the whole catalogue (561 pages as of Dec 2026,
    one request every 2.2 s, about 21 min) into `dist/catalog.json`. This is the site's primary
@@ -37,6 +37,9 @@ The build does two network steps, and neither fails the build:
 2. **Smoke fetch.** It fetches the metadata and the first 50 rows for 3 real datasets, then
    logs the raw response keys, what the parsers made of them and the chart they would draw.
    Read the build log to confirm the live response shapes.
+3. **Featured cards.** It fetches one request per featured dataset and writes `dist/featured.json`.
+   It logs `OK`, `HIDE` (not chartable or too big for a card) or `SKIP` (fetch failed; that card
+   then loads in the browser), and gives up after 3 failures in a row.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -44,12 +47,52 @@ The build does two network steps, and neither fails the build:
 | `SNAPSHOT_MAX_MINUTES` | `40` | Time cap for the snapshot |
 | `SMOKE_IDS` | two HDB datasets + one from the snapshot | Comma-separated dataset ids to smoke-fetch |
 | `SKIP_SMOKE=1` | unset | Skip the smoke fetch |
+| `SKIP_FEATURED=1` | unset | Skip precomputing `dist/featured.json` |
 
 **At runtime the site never crawls the catalogue.** It uses, in order: the cached catalogue, then
 `catalog.json`, then only the first 3 live pages. When the catalogue is partial, the page says
 how much is loaded and offers **Load more datasets** (3 pages per click). Search covers only
 what's loaded. A shared link to a dataset that isn't loaded looks it up by id
 (`/datasets/<id>/metadata`).
+
+## Featured shelves
+
+The home page opens on topic shelves (Housing, Climate, Transport, People, Economy) of mini-chart
+cards. The list lives in `src/featured.js` and is maintained by hand. Every id was checked against
+its data.gov.sg page.
+
+- Each card's caption is **computed from the plotted numbers** by `src/insights.js`: change since the
+  first point, the peak, the low, the latest value, or the highest category. It's unit-tested in
+  `tests/insights.test.mjs`.
+- When a dataset has several series, the caption names the one it describes: a "Total"/"All" row
+  if there is one, otherwise the first.
+- No caption is drawn from partial data. A card whose dataset is larger than one request (2,500
+  rows), fails to load or can't be charted is hidden.
+- `npm run build` precomputes every card into `dist/featured.json` and logs one line per card, so
+  with a good build the home page costs **zero** row requests. Without it, cards load lazily as they
+  scroll into view: one low-priority queued request each, cached in localStorage for 24 h. Anything a
+  person is waiting on (catalogue pages, dataset rows) always goes ahead of card requests.
+- **Surprise me** opens a random featured dataset whose card loaded. **Browse all datasets** shows
+  the full list, and search works as before.
+
+**Live response notes** (from the Dec 2026 deploy log): `datastore_search` field types can say
+`numeric` while the values are strings (`"24.3"`, even `"1990-Q1"`), so every value is coerced.
+Dataset metadata includes `managedBy`, `coverageStart`, `coverageEnd`, `datasetSize` and
+`isDeprecated`. Deprecated datasets are left out of featured cards and default search; a
+"Show them" link brings them back, and their pages carry a note.
+
+## For researchers
+
+Every dataset page shows:
+
+- **Provenance:** agency, last updated, dataset id, coverage, row count (and which rows are loaded),
+  size, deprecation status, official page and licence.
+- **Cite this:** APA style, with the date accessed.
+- **Use the API:** the exact `datastore_search` URL, with curl and Python (standard library) snippets.
+- **Download:** the chart as SVG or PNG (title and source line included, colours baked in), the
+  plotted table as CSV, and the loaded raw rows as CSV. All are generated in the browser.
+- **Compare:** overlay a second numeric column (`cmp=`), or index series to 100 (`idx=1`).
+  Comparing two columns always indexes them, so different units never share an axis.
 
 ## How it works
 
@@ -60,12 +103,19 @@ what's loaded. A shared link to a dataset that isn't loaded looks it up by id
 | `src/parse.js` | Pure parsing: catalogue/rows normalisation, period parsing, column inference, aggregation, search |
 | `src/chart.js` | Dependency-free SVG line, column and bar charts with keyboard-readable tooltips |
 | `src/app.js` | Hash routing, search UI, dataset view |
+| `src/featured.js` | Hand-maintained featured datasets and topics |
+| `src/insights.js` | Card summaries and computed captions (pure, tested) |
+| `src/cards.js` | Topic shelves, lazy mini-chart cards |
+| `src/research.js` | Citation, API snippets, CSV, index-to-100, SVG/PNG export |
 
 **APIs used** (see the [data.gov.sg developer guide](https://guide.data.gov.sg/developer-guide/dataset-apis)):
 
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets?page=N`: list all datasets
 - `GET https://api-production.data.gov.sg/v2/public/api/datasets/<id>/metadata`: one dataset, for deep links
-- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>`: rows (at most 4 pages, i.e. 10,000 rows)
+- `GET https://data.gov.sg/api/action/datastore_search?resource_id=<datasetId>&limit=2500&offset=<n>&sort=_id%20desc`: rows,
+  newest records first (at most 4 pages, i.e. 10,000 rows). Big tables such as HDB resale
+  transactions (246k rows) therefore show their **most recently added** rows, and the page says so.
+  If the API rejects `sort`, the app falls back to the default (oldest-first) order and labels that too.
 - The CSV link goes to the dataset's official page (`https://data.gov.sg/datasets/<id>/view`),
   because the download API returns signed URLs that expire after an hour.
 

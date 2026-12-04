@@ -35,7 +35,21 @@ function cacheSet(key, value, { kind = "local", maxBytes = 2_000_000 } = {}) {
 
 // ---------- one polite request queue ----------
 let last = 0;
-let chain = Promise.resolve();
+// One queue, one request at a time. "low" priority work (featured cards) always yields to
+// anything a person is waiting on (catalogue pages, dataset rows, metadata).
+const pending = [];
+let pumping = false;
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (pending.length) {
+    let i = pending.findIndex((t) => !t.low);
+    if (i < 0) i = 0;
+    const t = pending.splice(i, 1)[0];
+    try { t.resolve(await t.run()); } catch (e) { t.reject(e); }
+  }
+  pumping = false;
+}
 const sleep = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
@@ -46,7 +60,7 @@ export class ApiError extends Error {
 }
 
 /** Fetch JSON through a single spaced-out queue, retrying 429/5xx with backoff. */
-export function getJSON(url, { signal, retries = 3 } = {}) {
+export function getJSON(url, { signal, retries = 3, low = false } = {}) {
   const run = async () => {
     for (let attempt = 0; ; attempt++) {
       const wait = last + CONFIG.minIntervalMs - Date.now();
@@ -74,9 +88,10 @@ export function getJSON(url, { signal, retries = 3 } = {}) {
       return res.json();
     }
   };
-  const p = chain.then(run, run);
-  chain = p.catch(() => {});
-  return p;
+  return new Promise((resolve, reject) => {
+    pending.push({ run: () => (signal?.aborted ? Promise.reject(new DOMException("Aborted", "AbortError")) : run()), resolve, reject, low });
+    pump();
+  });
 }
 
 /** Honour Retry-After (seconds or HTTP date, capped at 60 s); else back off from the 10 s window. */
@@ -149,11 +164,11 @@ async function fetchCatalogPages(current, count, { signal, onProgress }) {
 }
 
 /** Look up one dataset by id (for deep links to datasets not in the loaded catalogue). */
-export async function loadDatasetMeta(id, { signal } = {}) {
+export async function loadDatasetMeta(id, { signal, low = false } = {}) {
   const key = "meta:" + id;
   const cached = cacheGet(key, { kind: "session" });
   if (cached) return cached;
-  const meta = parseDatasetMeta(await getJSON(`${CONFIG.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`, { signal }), id);
+  const meta = parseDatasetMeta(await getJSON(`${CONFIG.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`, { signal, low }), id);
   if (meta) cacheSet(key, meta, { kind: "session" });
   return meta;
 }
@@ -166,18 +181,66 @@ export async function loadRows(id, { signal, onProgress } = {}) {
   const key = "rows:" + id;
   const cached = cacheGet(key, { kind: "session" });
   if (cached) return cached;
+  // Ask for the newest records first (sort=_id desc). Small tables arrive whole either way, and
+  // big ones (e.g. 246k resale transactions) then show their latest rows, not their oldest.
+  // If the API rejects the sort, fall back to its default order and say so.
+  let sorted = true;
+  const url = (offset) => `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}${sorted ? "&sort=" + encodeURIComponent("_id desc") : ""}`;
   const records = [];
   let fields = [], total = 0;
   for (let offset = 0; offset < CONFIG.maxRows; offset += CONFIG.rowsPageSize) {
-    const url = `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}&offset=${offset}`;
-    const page = parseRows(await getJSON(url, { signal }));
+    let page;
+    try {
+      page = parseRows(await getJSON(url(offset), { signal }));
+    } catch (e) {
+      if (e.name === "AbortError" || !sorted || offset > 0 || !(e.kind === "http" || /Data error|Unexpected/.test(e.message))) throw e;
+      sorted = false; // retry this first page unsorted
+      page = parseRows(await getJSON(url(offset), { signal }));
+    }
     if (!fields.length) fields = page.fields;
     total = page.total;
     records.push(...page.records);
     onProgress?.({ loaded: records.length, total });
     if (page.records.length < CONFIG.rowsPageSize || records.length >= total) break;
   }
-  const value = { records, fields, total, truncated: total > records.length };
+  const truncated = total > records.length;
+  // "latest": the newest records by insertion order; "first": the API's default (oldest) order.
+  const value = { records, fields, total, truncated, window: truncated ? (sorted ? "latest" : "first") : "all" };
   cacheSet(key, value, { kind: "session", maxBytes: 1_500_000 });
   return value;
+}
+
+// ---------- featured cards ----------
+
+let featuredSnap;
+/** Precomputed card summaries written by the build (dist/featured.json); {} if absent. */
+export async function loadFeaturedSnapshot({ signal } = {}) {
+  if (featuredSnap) return featuredSnap;
+  try {
+    const res = await fetch(CONFIG.featuredUrl, { signal });
+    featuredSnap = res.ok ? (await res.json()).cards || {} : {};
+  } catch (e) { if (e.name === "AbortError") throw e; featuredSnap = {}; }
+  return featuredSnap;
+}
+
+/**
+ * One featured card: precomputed summary, else cache, else ONE queued row request.
+ * Resolves to a summary object or null (card should be hidden).
+ */
+export async function loadCard(id, summarizeFn, { signal } = {}) {
+  const snap = await loadFeaturedSnapshot({ signal });
+  if (id in snap) return snap[id];
+  const key = "card:" + id;
+  const cached = cacheGet(key, { ttl: CONFIG.catalogTtlMs });
+  if (cached) return cached.summary;
+  let summary = null;
+  try {
+    const url = `${CONFIG.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(id)}&limit=${CONFIG.rowsPageSize}`;
+    summary = summarizeFn(parseRows(await getJSON(url, { signal, retries: 1, low: true })));
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    return null; // don't cache failures: may be transient
+  }
+  cacheSet(key, { summary }, { maxBytes: 200_000 });
+  return summary;
 }
