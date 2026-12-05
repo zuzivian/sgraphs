@@ -1038,7 +1038,8 @@ export function ageBand(label) {
   const l = String(label ?? "").toLowerCase().replace(/_/g, " ");
   if (/total|all ages/.test(l)) return null;
   let m;
-  if ((m = l.match(/(\d+)\s*(?:-|to|–)\s*(\d+)/))) return [+m[1], +m[2]];
+  if ((m = l.match(/(\d+)\s*(?:-|to|–)\s*(\d+)/)) || (m = l.match(/(?:^|\D)(\d+)\s+(\d+)$/))) return [+m[1], +m[2]];
+  if ((m = l.match(/(\d+)\s*(?:and\s*)?over$/))) return [+m[1], Infinity];
   if ((m = l.match(/(\d+)\s*(?:years?\s*)?(?:&|and)?\s*(?:over|above|\+)/))) return [+m[1], Infinity];
   if ((m = l.match(/^(\d+)$/))) return [+m[1], +m[1]];
   return null;
@@ -1048,6 +1049,51 @@ export function ageBand(label) {
  * 65+, y = share aged under 15, size = residents. rows: a long table with year, planning area, age
  * (and optionally subzone, sex) columns and a count. regionOf(areaKey) -> region id for colour.
  */
+/**
+ * Census-style wide table: one row per planning area (label column, e.g. "Number"), one column
+ * per age band (optionally per sex). Returns Map(area -> { total, o65, u15 }) for that year.
+ * Subzone tables: rows named "<Area> - Total" are the planning areas; other rows are skipped.
+ */
+export function areaCellsWide(rows) {
+  const f = rows.fields.filter((x) => x !== "_id");
+  const sample = rows.records.slice(0, 100);
+  const label = f.find((x) => sample.filter((r) => r[x] != null && toNumber(r[x]) == null && String(r[x]).trim()).length >= sample.length * 0.8);
+  if (!label) throw new Error(`no planning-area label column in: ${f.join(",")}`);
+  const sexOf = (c) => (/^(total|both)/i.test(c) ? "T" : /^males?\b|^male_/i.test(c) ? "M" : /^females?\b|^female_/i.test(c) ? "F" : "");
+  const bandOf = (c) => ageBand(c.replace(/^(total|both sexes|males?|females?)[_\s-]*/i, ""));
+  const cols = f.filter((c) => c !== label).map((c) => ({ c, sex: sexOf(c), band: bandOf(c) })).filter((x) => x.band);
+  const pickSex = cols.some((x) => x.sex === "T") ? ["T"] : cols.some((x) => x.sex === "") ? [""] : ["M", "F"];
+  const use = cols.filter((x) => pickSex.includes(x.sex));
+  if (use.length < 8) throw new Error(`too few age-band columns (${use.length}) in: ${f.join(",")}`);
+  const names = rows.records.map((r) => String(r[label] ?? "").trim());
+  const subzoneTable = names.some((n) => /\s-\s*total$/i.test(n));
+  const out = new Map();
+  for (const r of rows.records) {
+    let n = String(r[label] ?? "").trim();
+    if (!n || /^total$/i.test(n)) continue;
+    if (subzoneTable) { if (!/\s-\s*total$/i.test(n)) continue; n = n.replace(/\s-\s*total$/i, ""); }
+    const area = n.replace(/\s+/g, " ").toUpperCase();
+    const c = { total: 0, o65: 0, u15: 0 };
+    for (const { c: col, band } of use) { const v = toNumber(r[col]); if (v == null) continue; c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v; }
+    if (c.total > 0) out.set(area, c);
+  }
+  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable };
+}
+/** Year of a census or survey table from its title ("Census of Population 2020", "GHS 2015"). */
+export const yearFromTitle = (t) => Number((String(t).match(/\b(19[5-9]\d|20[0-4]\d)\b(?!.*\b(19[5-9]\d|20[0-4]\d)\b)/) || [])[1]) || null;
+/** Several census tables (one year each) as one planning-area ageing story. */
+export function buildAreaAgeingCensus(tables, opts = {}) {
+  const cells = new Map(), used = [];
+  for (const { rows, title, year = yearFromTitle(title) } of tables) {
+    if (!year) continue;
+    const w = areaCellsWide(rows);
+    cells.set(Date.UTC(year, 0, 1), w.cells);
+    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length });
+  }
+  const story = ageingFromCells(cells, opts);
+  story.stats.columns = { layout: "census tables, wide", tables: used };
+  return story;
+}
 export function buildAreaAgeing(rows, { regionOf = () => null, regions = [], minResidents = 1000 } = {}) {
   const f = rows.fields.filter((x) => x !== "_id");
   const pick = (re) => f.find((x) => re.test(x)) || null;
@@ -1074,6 +1120,12 @@ export function buildAreaAgeing(rows, { regionOf = () => null, regions = [], min
     c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v;
     cells.get(y).set(area, c); used++;
   }
+  const story = ageingFromCells(cells, { regionOf, regions, minResidents });
+  story.stats = { ...story.stats, columns: { yearC, areaC, ageC, subC, sexC, valC }, used, ageTotalsSkipped: subTotalRows, hasSubTotals, hasSexTotals };
+  return story;
+}
+/** cells: Map(yearT -> Map(AREA -> { total, o65, u15 })) -> the bubble story. */
+function ageingFromCells(cells, { regionOf = () => null, regions = [], minResidents = 1000 } = {}) {
   const years = [...cells.keys()].sort((a, b) => a - b);
   if (years.length < 2) throw new Error(`fewer than 2 years with age bands (${years.length})`);
   const periods = years.map((t) => formatPeriod(t, "year"));
@@ -1106,7 +1158,7 @@ export function buildAreaAgeing(rows, { regionOf = () => null, regions = [], min
     guides: [{ kind: "ratio", value: 1, label: "65+ = under-15" }],
     groups: items.length ? { label: "URA planning region", items } : null,
     facts: { from: periods[0], to: periods[last], areas: entities.length, national: [nat(0), nat(last)], oldest: { first: oldest(0)?.label, last: oldest(last) && { label: oldest(last).label, v: at(oldest(last), last)[0] } }, youngest: youngest(last) && { label: youngest(last).label, v: at(youngest(last), last)[0] }, fastest: fastest.slice(0, 3), crossover },
-    stats: { periods: periods.length, entities: entities.length, columns: { yearC, areaC, ageC, subC, sexC, valC }, used, ageTotalsSkipped: subTotalRows, dropped, hasSubTotals, hasSexTotals },
+    stats: { periods: periods.length, entities: entities.length, dropped },
   };
 }
 

@@ -66,3 +66,28 @@ test("Batch B stories: text, caveats, spotlights", () => {
     const sp = spotlightFor(st, d); assert.ok(sp && d.periods.includes(sp.at), slug);
   }
 });
+import { areaCellsWide, buildAreaAgeingCensus, yearFromTitle } from "../src/storydata.js";
+test("area ageing from census tables: wide layout ('Number' label, age-band columns), years from titles", () => {
+  const bands = ["0_4", "5_9", "10_14", "15_19", "20_24", "25_29", "30_34", "35_39", "40_44", "45_49", "50_54", "55_59", "60_64", "65_69", "70_74", "75_79", "80_84", "85_89", "90_over"];
+  const areas = { "ANG MO KIO": 0.1, PUNGGOL: 0.03, OUTRAM: 0.2 };
+  const census = (year, { sexCols = false, subzones = false } = {}) => {
+    const k = (year - 2000) / 20;
+    const fields = ["Number", "Total", ...(sexCols ? bands.flatMap((b) => [`Total_${b}`, `Males_${b}`]) : bands)];
+    const rows = [];
+    const row = (name, o) => ({ Number: name, Total: "1000", ...Object.fromEntries(bands.flatMap((b, i) => { const v = String(Math.round(10000 * (i < 3 ? 0.2 - o / 2 : i >= 13 ? (o + k * 0.08) / 6 : 0.05))); return sexCols ? [[`Total_${b}`, v], [`Males_${b}`, String(+v / 2)]] : [[b, v]]; })) });
+    rows.push(row("Total", 0.1));
+    for (const [a, o] of Object.entries(areas)) { if (subzones) { rows.push(row(`${a} - Total`, o)); rows.push(row(`${a} Central`, o)); } else rows.push(row(a, o)); }
+    return { rows: { fields, records: rows.map((r, i) => ({ _id: i + 1, ...r })) }, title: `Resident Population by Planning Area${subzones ? "/Subzone" : ""} and Age Group (Census of Population ${year})` };
+  };
+  const w = areaCellsWide(census(2010, { subzones: true }).rows);
+  assert.equal(w.label, "Number"); assert.ok(w.subzoneTable);
+  assert.deepEqual([...w.cells.keys()].sort(), ["ANG MO KIO", "OUTRAM", "PUNGGOL"], "planning-area totals only; national total skipped");
+  const sexed = areaCellsWide(census(2020, { sexCols: true }).rows);
+  assert.equal(sexed.columns.length, bands.length, "Total_ columns used, Males_ ignored");
+  const s = buildAreaAgeingCensus([census(2000), census(2010, { subzones: true }), census(2020, { sexCols: true })], { regionOf: (k) => TOWN_REGION[k] || null, regions: REGIONS });
+  assert.deepEqual(s.periods, ["2000", "2010", "2020"]);
+  assert.equal(s.entities.length, 3);
+  const o = s.entities.find((e) => e.label === "Outram");
+  assert.ok(o.values[2][0] > o.values[0][0], "65+ share rises");
+  assert.equal(yearFromTitle("Resident Population by Planning Area/Subzone and Age Group (Census of Population 2010)"), 2010);
+});
