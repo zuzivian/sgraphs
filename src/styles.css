@@ -49,8 +49,8 @@ header.site { border-bottom: 1px solid var(--line); background: color-mix(in srg
 .tag { font-size: 0.75rem; color: var(--ink-3); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
 
 /* hero + search */
-.hero { padding: 48px 0 20px; position: relative; }
-.hero h1 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 5.5vw, 3.25rem); line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 12px; max-width: 16ch; }
+.hero { padding: 18px 0 6px; position: relative; }
+.hero h1 { font-family: var(--serif); font-weight: 600; font-size: clamp(1.55rem, 4vw, 2.1rem); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 8px; white-space: nowrap; }
 .hero h1 em { color: var(--accent); }
 .lede { color: var(--ink-2); margin: 0 0 24px; max-width: 52ch; font-size: 1.05rem; }
 .searchbar { position: relative; max-width: 680px; }
@@ -250,7 +250,7 @@ select:disabled, input:disabled { opacity: .55; }
 /* Story of the week: one wide card above the row */
 .story-week { margin: 0 0 12px; }
 .week-card {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: center; padding: 22px 24px;
+  display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 2fr); gap: 20px; align-items: center; padding: 18px 22px;
   border-radius: calc(var(--radius) + 4px); color: var(--ink); text-decoration: none; box-shadow: var(--shadow);
   background: linear-gradient(135deg, color-mix(in srgb, var(--mark) 55%, var(--surface)) 0%, var(--surface) 70%);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); transition: transform .15s;
@@ -455,3 +455,28 @@ select:disabled, input:disabled { opacity: .55; }
   .story-card { scroll-snap-align: start; }
   .stories-shelf .shelf-head p::after { content: " · swipe for more"; }
 }
+
+/* Compact hero: one row of controls so the first screen is mostly charts. */
+.hero-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.hero-row .searchbar { flex: 1 1 320px; max-width: 560px; }
+.hero-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.all-link { font-weight: 600; font-size: 0.92rem; color: var(--brand); padding: 6px 4px; white-space: nowrap; }
+.hero-status { margin: 4px 0 0; font-size: 0.82rem; color: var(--ink-3); min-height: 1.2em; }
+.hero-status .status-all { display: none; }
+.week-thumb .thumb-label { font-size: 6.5px; }
+.story-week { margin: 6px 0 16px; }
+.week-thumb svg { max-height: 340px; }
+@media (max-width: 640px) {
+  .hero { padding-top: 12px; }
+  .hero-row .searchbar { flex-basis: 100%; max-width: none; }
+  .hero-actions .all-link { display: none; }
+  .hero-status .status-all { display: inline; }
+  .week-card { grid-template-columns: 1fr; }
+  .week-title { font-size: 1.3rem; }
+  .week-hook { font-size: 0.98rem; }
+}
+/* Reserve each thumbnail's space before its data arrives: no layout shift, and lazy loading
+   only fetches cards that are really near the viewport. */
+.story-thumb { display: block; aspect-ratio: 240 / 104; }
+.week-thumb .thumb-name { font-size: 6px; fill: var(--ink-2); font-weight: 600; }
+.week-thumb .thumb-name.val { font-weight: 500; fill: var(--ink-3); }

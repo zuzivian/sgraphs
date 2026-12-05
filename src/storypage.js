@@ -31,8 +31,8 @@ export function loadStory(slug, { signal } = {}) {
 export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
   root.innerHTML = `
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
-      <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
       <div class="story-week" id="story-week" hidden></div>
+      <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
       <ul class="story-row" role="list">${STORIES.map((s) => `
         <li class="story-card" data-slug="${s.slug}"><a href="#/story/${s.slug}">
           <span class="eyebrow">${esc(s.kicker)}</span>
@@ -82,13 +82,13 @@ function renderWeekly(box, { story: s, week }, d, card) {
         <span class="week-hook">${esc(sp.hook)}</span>
         <span class="story-cta">Open at ${esc(sp.at)} <span aria-hidden="true">→</span></span></span>
       <span class="week-thumb" aria-hidden="true"></span></a>`;
-  box.querySelector(".week-thumb").appendChild(thumb(d, sp.index));
+  box.querySelector(".week-thumb").appendChild(thumb(d, sp.index, { big: true }));
   box.hidden = false;
   card.remove(); // it is in the big slot; don't show it twice
 }
 
 /** Tiny static picture of the story at one period (default: its last), for shelf cards. */
-function thumb(d, at = d.periods.length - 1) {
+function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 240 104");
@@ -97,8 +97,16 @@ function thumb(d, at = d.periods.length - 1) {
   const f1 = (v) => v.toFixed(1);
   if (d.kind === "barrace") {
     const valsOf = (e) => e.values ?? e.v?.[d.views?.[0]?.id] ?? [];
-    const rows = d.entities.map((e) => [e, valsOf(e)[last]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const rows = d.entities.map((e) => [e, valsOf(e)[last]]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, big ? 8 : 6);
     const max = rows[0]?.[1] || 1;
+    if (big) {
+      // Story of the week: names and values on the bars, so the big card reads on its own.
+      svg.setAttribute("viewBox", "0 0 240 124");
+      const short = (t) => (t.length > 18 ? `${t.slice(0, 17)}…` : t);
+      const fmtv = (v) => (Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)}K` : (Math.round(v * 10) / 10).toLocaleString("en-SG"));
+      svg.innerHTML = label + rows.map(([e, v], i) => { const y = 16 + i * 13, w = Math.max(1, (Math.max(0, v) / max) * 120); return `<text x="72" y="${y + 6.5}" text-anchor="end" class="thumb-name">${esc(short(e.short || e.label))}</text><rect x="76" y="${y}" width="${f1(w)}" height="9" rx="2" class="thumb-dot"/><text x="${f1(80 + w)}" y="${y + 6.5}" class="thumb-name val">${fmtv(v)}</text>`; }).join("");
+      return svg;
+    }
     svg.innerHTML = label + rows.map(([, v], i) => `<rect x="8" y="${20 + i * 13}" width="${f1((v / max) * 224)}" height="9" rx="2" class="thumb-dot"/>`).join("");
   } else if (d.kind === "pyramid") {
     const r = d.values[last], B = d.bands.length, max = Math.max(...r.M, ...r.F), h = 84 / B;
@@ -112,10 +120,20 @@ function thumb(d, at = d.periods.length - 1) {
     svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null || i > last ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
   } else {
     const pts = d.entities.map((e) => e.values[last]).filter(Boolean);
-    const all = d.entities.flatMap((e) => e.values.filter(Boolean));
-    const [ax, bx] = [Math.min(...all.map((v) => v[0])), Math.max(...all.map((v) => v[0]))];
-    const [ay, by] = [Math.min(...all.map((v) => v[1])), Math.max(...all.map((v) => v[1]))];
-    svg.innerHTML = label + pts.map((v) => `<circle cx="${f1(8 + ((v[0] - ax) / (bx - ax || 1)) * 224)}" cy="${f1(98 - ((v[1] - ay) / (by - ay || 1)) * 74)}" r="4" class="thumb-dot"/>`).join("");
+    // Big (Story of the week): scale to this period's own spread so bubbles fill the frame, and
+    // size them by their data; small cards keep one frame for every period.
+    const all = big ? pts : d.entities.flatMap((e) => e.values.filter(Boolean));
+    const log = (axis) => big && d[axis]?.scale === "log";
+    const tx = (v, ax) => (log(ax) ? Math.log10(Math.max(v, 1e-9)) : v);
+    const xs = all.map((v) => tx(v[0], "x")), ys = all.map((v) => tx(v[1], "y"));
+    const pad = (lo, hi) => { const p = (hi - lo || 1) * (big ? 0.08 : 0); return [lo - p, hi + p]; };
+    const [ax, bx] = pad(Math.min(...xs), Math.max(...xs)), [ay, by] = pad(Math.min(...ys), Math.max(...ys));
+    const sized = big && d.size && d.size.constant === false && d.size.max > 0;
+    const smax = sized ? Math.max(...pts.map((v) => v[2] || 0)) || 1 : 1;
+    const r = (v) => (sized && v[2] ? 2 + 8 * Math.sqrt(v[2] / smax) : big ? 4.5 : 4);
+    if (big) svg.setAttribute("viewBox", "0 0 240 124");
+    const H0 = big ? 118 : 98, HH = big ? 92 : 74;
+    svg.innerHTML = label + pts.slice().sort((p, q) => (q[2] || 0) - (p[2] || 0)).map((v) => `<circle cx="${f1(10 + ((tx(v[0], "x") - ax) / (bx - ax || 1)) * 220)}" cy="${f1(H0 - ((tx(v[1], "y") - ay) / (by - ay || 1)) * HH)}" r="${f1(r(v))}" class="thumb-dot"/>`).join("");
   }
   return svg;
 }
