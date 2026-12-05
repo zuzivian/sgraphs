@@ -1214,3 +1214,110 @@ test("home motion: the week card autoplays to its spotlight, and arrow keys scru
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+// ---- story walk-through (scrollytelling) ----
+/** Record every period the chart shows (its period readout) from now on. */
+const watchPeriods = (p) => p.evaluate(() => {
+  window.__seen = [];
+  const out = document.querySelector("#story-chart .period-out");
+  new MutationObserver(() => window.__seen.push(out.textContent)).observe(out, { childList: true, characterData: true, subtree: true });
+});
+const centreStep = (p, i) => p.locator(`.step[data-i="${i}"]`).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - innerHeight / 2 + el.offsetHeight / 2));
+
+test("walk-through (wide): sticky chart, steps scroll beside it and glide the chart to each moment", async () => {
+  const { p, ctx, errors } = await storyPage({ only: ["visitors-recovery"] });
+  await p.goto(BASE + "#/story/visitors-recovery");
+  await p.locator(".scrolly.vertical .step.intro.active").waitFor();
+  const { STORIES, momentsFor } = await import("../src/stories.js");
+  const m = momentsFor(STORIES.find((s) => s.slug === "visitors-recovery"), JSON.parse(STORY["visitors-recovery"]));
+  assert.equal(await p.locator(".step[data-i]").count(), m.length);
+  assert.equal(await p.locator(".steps").getAttribute("aria-label"), `Walk-through: ${m.length} moments`);
+  await watchPeriods(p);
+  await centreStep(p, 1);
+  await p.waitForFunction((at) => document.querySelector("#story-chart .period-out").textContent === at, m[1].at, { timeout: 5000 });
+  assert.equal(await p.locator(".step.active").getAttribute("aria-current"), "step");
+  assert.match(await p.locator(".step.active").textContent(), new RegExp(m[1].at));
+  // It glided: periods between the two moments were drawn on the way.
+  const seen = await p.evaluate(() => [...new Set(window.__seen)]);
+  assert.ok(seen.length > 3, `glided through ${seen.length} periods`);
+  // The chart stays put (sticky) while the steps scroll.
+  const top1 = await p.locator(".scrolly-chart").evaluate((el) => el.getBoundingClientRect().top);
+  await centreStep(p, 2);
+  await p.waitForFunction((at) => document.querySelector("#story-chart .period-out").textContent === at, m[2].at, { timeout: 5000 });
+  assert.equal(Math.round(await p.locator(".scrolly-chart").evaluate((el) => el.getBoundingClientRect().top)), Math.round(top1));
+  // The last card hands the chart back: it sets nothing, and its button plays from the start.
+  await p.locator(".step.end").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - innerHeight / 2 + 40));
+  await p.locator(".step.end.active").waitFor();
+  await p.getByRole("button", { name: /Watch it all from Jan 2008/ }).click();
+  await p.waitForFunction(() => document.querySelector("#story-chart .play").getAttribute("aria-pressed") === "true");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("walk-through (390): a docked rail of moments under the chart; buttons and swipes set the period", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 390, only: ["hdb-towns"] });
+  await p.goto(BASE + "#/story/hdb-towns");
+  await p.locator(".scrolly.rail .step.intro.active").waitFor();
+  const { STORIES, momentsFor } = await import("../src/stories.js");
+  const m = momentsFor(STORIES[0], JSON.parse(STORY["hdb-towns"]));
+  await p.locator(".scrolly-chart").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 70));
+  // Docked: the rail sits at the bottom of the screen while the chart is in view.
+  const dock = await p.locator(".rail-dock").boundingBox();
+  assert.ok(Math.abs(dock.y + dock.height - 900) < 2, `dock bottom ${dock.y + dock.height}`);
+  await p.getByRole("button", { name: "Next moment" }).click();
+  await p.waitForFunction((at) => document.querySelector("#story-chart .bubble-controls output, #story-chart .period-out")?.textContent === at, m[0].at, { timeout: 5000 }).catch(() => {});
+  await p.waitForFunction((i) => Number(document.querySelector(".bubble-controls input[type=range]").value) === i, m[0].index, { timeout: 5000 });
+  assert.equal(await p.locator(".rail-pos").textContent(), `1 / ${m.length}`);
+  // Swipe to the next card.
+  await p.locator(".steps").evaluate((ol) => { const li = ol.querySelector('.step[data-i="1"]'); ol.scrollTo({ left: li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2 }); });
+  await p.waitForFunction((i) => Number(document.querySelector(".bubble-controls input[type=range]").value) === i, m[1].index, { timeout: 5000 });
+  assert.equal(await p.getByRole("button", { name: "Previous moment" }).isDisabled(), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("walk-through: reduced motion jumps straight to each moment; touching the chart stops a glide", async () => {
+  {
+    const { p, ctx } = await storyPage({ reducedMotion: "reduce", only: ["visitors-recovery"] });
+    await p.goto(BASE + "#/story/visitors-recovery");
+    await p.locator(".scrolly.vertical .step.intro.active").waitFor();
+    const before = await p.locator("#story-chart .period-out").textContent();
+    await watchPeriods(p);
+    await centreStep(p, 1);
+    await p.locator('.step[data-i="1"].active').waitFor();
+    await p.waitForTimeout(600);
+    const seen = await p.evaluate(() => [...new Set(window.__seen)]);
+    const target = await p.locator('.step[data-i="1"] .step-at').textContent();
+    assert.deepEqual(seen.filter((x) => x !== before), [target], "no in-between periods");
+    // The cards don't slide either.
+    assert.equal(await p.locator('.step[data-i="0"] .step-card').evaluate((el) => getComputedStyle(el).transform), "none");
+    await ctx.close();
+  }
+  {
+    const { p, ctx } = await storyPage({ only: ["coe"] });
+    await p.goto(BASE + "#/story/coe");
+    await p.locator(".scrolly.vertical .step.intro.active").waitFor();
+    await p.locator("#story-chart .story-plot").focus();
+    await centreStep(p, 1);
+    await p.locator('.step[data-i="1"].active').waitFor();
+    await p.waitForTimeout(150);
+    await p.keyboard.press("ArrowLeft"); // the reader takes over mid-glide
+    const a = await p.locator("#story-chart .period-out").textContent();
+    await p.waitForTimeout(700);
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), a, "glide stopped");
+    await ctx.close();
+  }
+});
+
+test("walk-through recordings at 1280 and 390 (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await storyPage({ width, only: ["visitors-recovery"] });
+    await p.goto(BASE + "#/story/visitors-recovery");
+    await p.locator(".scrolly .step.intro.active").waitFor();
+    if (width > 500) await centreStep(p, 1);
+    else { await p.locator(".scrolly-chart").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 70)); await p.getByRole("button", { name: "Next moment" }).click(); await p.getByRole("button", { name: "Next moment" }).click(); }
+    await p.waitForTimeout(1800);
+    await p.screenshot({ path: `${process.env.SCREENSHOTS}/prN-walkthrough-${width}.png` });
+    await ctx.close();
+  }
+});

@@ -17,6 +17,11 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 export const STORIES = [
   {
     slug: "hdb-towns",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      { at: f.from, text: `Across the ${f.townsBoth} towns with figures in both ${f.from} and ${f.to}, the middle town's 4-room flat had a median resale price of ${sgd(f.medianPrice[0])} and a median rent of ${sgd(f.medianRent[0])} a month.` },
+      { at: f.to, text: `The middle town's median price was ${sgd(f.medianPrice[1])} (${pct(f.priceChangePct)} on ${f.from}) and its median rent ${sgd(f.medianRent[1])} (${pct(f.rentChangePct)}).${f.yieldRange ? ` Gross yields ranged from ${yieldPct(f.yieldRange.low)} in ${f.yieldRange.low.label} to ${yieldPct(f.yieldRange.high)} in ${f.yieldRange.high.label}.` : ""}` },
+    ],
     topic: "housing",
     title: "HDB towns, priced and rented",
     kicker: "Housing",
@@ -53,6 +58,13 @@ export const STORIES = [
   },
   {
     slug: "visitors-recovery",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      f.apr2020?.apr2019 ? { at: "Apr 2019", text: `${big(f.apr2020.apr2019)} visitor arrivals in the month.` } : null,
+      f.firstBack?.[0] ? { at: f.firstBack[0].at, text: `${f.firstBack[0].label} was the first of the ${f.countriesTracked} large markets back to ${Math.round(f.threshold * 100)}% of its 2019 level for the same month.` } : null,
+      f.lastBack?.length ? { at: f.lastBack.at(-1).at, text: `${f.lastBack.at(-1).label} was the last of them to get back to ${Math.round(f.threshold * 100)}%.` } : null,
+      f.latest?.pctOf2019 != null ? { at: f.latest.month, text: `Arrivals were ${Math.round(f.latest.pctOf2019)}% of the same month in 2019.` } : null,
+    ],
     topic: "tourism",
     title: "Who came back first",
     kicker: "Tourism",
@@ -80,6 +92,18 @@ export const STORIES = [
   },
   {
     slug: "ageing",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f, d) => {
+      if (!f) return [];
+      // The first year in between in which 65+ reached 10% of residents (computed from the bands).
+      const over65 = (r) => { const b = r.M.map((m, k) => m + r.F[k]), t = b.reduce((a, x) => a + x, 0); return t ? (b.slice(13).reduce((a, x) => a + x, 0) / t) * 100 : null; };
+      const i10 = d?.values?.findIndex((r) => over65(r) >= 10) ?? -1;
+      return [
+        { at: f.first.year, text: `${f.first.over65.toFixed(1)}% of residents were 65 or over and ${f.first.under15.toFixed(1)}% were under 15. The widest band was ${f.first.widest}.` },
+        i10 > 0 && i10 < d.periods.length - 1 ? { at: d.periods[i10], text: `The first year in which residents aged 65 and over made up at least 10% of residents (${over65(d.values[i10]).toFixed(1)}%).` } : null,
+        { at: f.last.year, text: `${f.crossover ? `${f.last.over65.toFixed(1)}% were 65 or over and ` : ""}${f.last.under15.toFixed(1)}% were under 15; the median age was about ${f.last.median.toFixed(0)}, up from about ${f.first.median.toFixed(0)}. The widest band was ${f.last.widest}.` },
+      ];
+    },
     topic: "population",
     title: "Singapore is getting older",
     kicker: "Population",
@@ -105,6 +129,13 @@ export const STORIES = [
   },
   {
     slug: "climate",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      f.decades ? { at: String(f.decades.first[1]), text: `The years ${f.decades.first[0]}–${f.decades.first[1]} averaged ${f.decades.first[2].toFixed(1)} °C.` } : null,
+      f.coolestYear ? { at: String(f.coolestYear.year), text: `${f.coolestYear.year} was the coolest full year in the series, averaging ${f.coolestYear.temp.toFixed(1)} °C.` } : null,
+      f.wettestMonth ? { at: String(f.wettestMonth.year), text: `${MONTHS[f.wettestMonth.month]} ${f.wettestMonth.year} was the wettest month, with ${formatNumber(Math.round(f.wettestMonth.mm))} mm of rain.` } : null,
+      f.warmestYear ? { at: String(f.warmestYear.year), text: `${f.warmestYear.year} was the warmest full year, averaging ${f.warmestYear.temp.toFixed(1)} °C.${f.decades ? ` The years ${f.decades.last[0]}–${f.decades.last[1]} averaged ${f.decades.last[2].toFixed(1)} °C.` : ""}` } : null,
+    ],
     topic: "environment",
     title: "Four decades of weather, month by month",
     kicker: "Climate",
@@ -128,6 +159,17 @@ export const STORIES = [
   },
   {
     slug: "coe",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => {
+      const a = f?.cats.find((c) => c.label === "Cat A"), b = f?.cats.find((c) => c.label === "Cat B");
+      if (!a) return [];
+      return [
+        { at: a.firstAt, text: `A Cat A certificate averaged S$${formatNumber(a.first)}${b ? `, Cat B S$${formatNumber(b.first)}` : ""}.` },
+        { at: a.lowAt, text: `Cat A's lowest month: S$${formatNumber(a.low)}.` },
+        b && b.peakAt !== a.peakAt ? { at: b.peakAt, text: `Cat B's highest month: S$${formatNumber(b.peak)}.` } : null,
+        { at: a.lastAt, text: `Cat A averaged S$${formatNumber(a.last)}${b ? ` and Cat B S$${formatNumber(b.last)}` : ""}, the latest month shown.` },
+      ];
+    },
     topic: "transport",
     title: "The price of a car licence",
     kicker: "Transport",
@@ -153,6 +195,13 @@ export const STORIES = [
   },
   {
     slug: "throughput",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      f.port.trough ? { at: f.port.trough.at, text: `The port's lowest month in 2020–22: ${Math.round(f.port.trough.pctOf2019)}% of its 2019 monthly average.` } : null,
+      f.port.peak ? { at: f.port.peak.at, text: `The port's busiest month on record.` } : null,
+      f.air.peak ? { at: f.air.peak.at, text: `Changi's busiest month on record.` } : null,
+      f.air.latest?.pctOf2019 != null ? { at: f.air.latest.at, text: `Passengers were at ${Math.round(f.air.latest.pctOf2019)}% of the 2019 monthly average, containers at ${Math.round(f.port.latest.pctOf2019)}%.` } : null,
+    ],
     topic: "transport",
     title: "Ships and planes through the pandemic",
     kicker: "Trade & travel",
@@ -178,6 +227,11 @@ export const STORIES = [
   },
   {
     slug: "women-at-work",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      { at: f.first, text: `${f.overall.women[0] != null ? `Overall, ${f.overall.women[0].toFixed(1)}% of women and ${f.overall.men[0].toFixed(1)}% of men were in the labour force.` : ""}${f.band2529 ? ` At ages 25–29: women ${f.band2529[0].women.toFixed(1)}%, men ${f.band2529[0].men.toFixed(1)}%.` : ""}`.trim() },
+      { at: f.last, text: `${f.overall.women[1] != null ? `Overall: women ${f.overall.women[1].toFixed(1)}%, men ${f.overall.men[1].toFixed(1)}%.` : ""}${f.band2529 ? ` At ages 25–29: women ${f.band2529[1].women.toFixed(1)}%, men ${f.band2529[1].men.toFixed(1)}%.` : ""}`.trim() },
+    ],
     topic: "labour",
     title: "Women at work, by age",
     kicker: "Jobs",
@@ -202,6 +256,11 @@ export const STORIES = [
   },
   {
     slug: "household-income",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      { at: f.from, text: `The 1st decile averaged S$${formatNumber(Math.round(f.deciles[0].first))} a month and the 10th S$${formatNumber(Math.round(f.deciles[9].first))}: ${f.ratio10to1[0].toFixed(1)} times as much.` },
+      { at: f.to, text: `The 1st decile averaged S$${formatNumber(Math.round(f.deciles[0].last))} and the 10th S$${formatNumber(Math.round(f.deciles[9].last))}: ${f.ratio10to1[1].toFixed(1)} times as much.${f.measure.real ? "" : " Nominal dollars, not adjusted for inflation."}` },
+    ],
     topic: "labour",
     title: "Household income, decile by decile",
     kicker: "Income",
@@ -235,6 +294,12 @@ export const STORIES = [
   },
   {
     slug: "trade-partners",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      f.leaders.first ? { at: f.leaders.first.at, text: `The biggest partner by total goods trade was ${the(f.leaders.first.label)}.` } : null,
+      ...f.leaders.changes.slice(0, -1).slice(-2).map((c) => ({ at: c.at, text: `${the(c.to)} overtook ${the(c.from)} as the biggest partner in goods.` })),
+      { at: f.to, text: `The biggest partners were ${list(f.top5.slice(0, 3).map((x) => the(x.label)))}. Singapore exported more than it imported with ${f.surplusWith} of the ${f.partners} partners shown.` },
+    ],
     topic: "economy",
     title: "Who Singapore trades with",
     kicker: "Trade",
@@ -265,6 +330,11 @@ export const STORIES = [
   },
   {
     slug: "industries",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      { at: f.from, text: `${f.top.first} was the largest industry.${f.unitKnown ? ` GDP at current prices: S$${f.gdp.first < 10 ? f.gdp.first.toFixed(1) : formatNumber(Math.round(f.gdp.first))} billion.` : ""}` },
+      { at: f.to, text: `${f.top.last} was the largest industry.${f.risers[0] ? ` ${f.risers[0].label} was ${f.risers[0].b.toFixed(1)}% of GDP, against ${f.risers[0].a.toFixed(1)}% in ${f.risers[0].at}.` : ""}${f.unitKnown ? ` GDP at current prices: S$${formatNumber(Math.round(f.gdp.last))} billion.` : ""}` },
+    ],
     topic: "economy",
     title: "What Singapore makes",
     kicker: "Economy",
@@ -292,6 +362,11 @@ export const STORIES = [
   },
   {
     slug: "area-ageing",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f && [
+      f.national[0] != null ? { at: f.from, text: `Across the areas shown, ${f.national[0].toFixed(1)}% of residents were 65 or over. The oldest area was ${f.oldest.first}.` } : null,
+      f.national[1] != null ? { at: f.to, text: `Across the areas shown, ${f.national[1].toFixed(1)}% of residents were 65 or over. The youngest area was ${f.youngest.label} (${f.youngest.v.toFixed(1)}% aged 65+).` } : null,
+    ],
     topic: "population",
     title: "Where Singapore is ageing",
     kicker: "Neighbourhoods",
@@ -318,6 +393,11 @@ export const STORIES = [
   },
   {
     slug: "prices",
+    // Walk-through moments: facts computed from the data (values, dates), neutral wording.
+    moments: (f) => f?.all && [
+      f.all.low.v < 0 ? { at: f.all.low.at, text: `Overall prices fell ${Math.abs(f.all.low.v).toFixed(1)}% on the year before.` } : null,
+      { at: f.to, text: `The overall index stood at ${f.all.last.toFixed(1)} (${f.base || "base year"} = 100), against ${f.all.first.toFixed(1)} in ${f.from}.` },
+    ],
     topic: "economy",
     title: "Sixty years of prices",
     kicker: "Prices",
@@ -372,4 +452,29 @@ export function spotlightFor(story, data) {
   try { sp = story.spotlight?.(data?.facts, data) || null; } catch { sp = null; }
   if (!sp || !data?.periods?.includes(sp.at)) return null;
   return { ...sp, index: data.periods.indexOf(sp.at) };
+}
+
+/**
+ * A story's walk-through: its own moments plus its spotlight, each pinned to a period in the data
+ * (unknown periods dropped), in time order, at most one per period (texts at the same period are
+ * joined; a spotlight hook loses its leading "<period>: "). [] if fewer than two survive. Pure.
+ */
+export function momentsFor(story, data) {
+  if (!data?.periods?.length) return [];
+  let own = [];
+  try { own = (story.moments?.(data.facts, data) || []).filter((m) => m && m.text); } catch { own = []; }
+  const sp = spotlightFor(story, data);
+  const hook = sp && (sp.hook.startsWith(`${sp.at}: `) ? sp.hook.slice(sp.at.length + 2) : sp.hook);
+  const all = [...own.map((m) => ({ at: String(m.at), text: m.text })), ...(sp ? [{ at: sp.at, text: hook.charAt(0).toUpperCase() + hook.slice(1), spotlight: true }] : [])];
+  const byIndex = new Map();
+  for (const m of all) {
+    const index = data.periods.indexOf(m.at);
+    if (index < 0) continue;
+    const prev = byIndex.get(index);
+    if (!prev) byIndex.set(index, { ...m, index });
+    else if (m.spotlight) byIndex.set(index, { ...prev, text: `${m.text} ${prev.text}`, spotlight: true });
+    else byIndex.set(index, { ...prev, text: `${prev.text} ${m.text}` });
+  }
+  const out = [...byIndex.values()].sort((a, b) => a.index - b.index);
+  return out.length >= 2 ? out : [];
 }

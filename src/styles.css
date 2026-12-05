@@ -507,3 +507,42 @@ select:disabled, input:disabled { opacity: .55; }
   .reveal .move-spark .now, .reveal .move-spark .now-dot { opacity: 1; animation: none; }
   .story-thumb, .week-thumb { cursor: auto; }
 }
+
+/* ---------- story walk-through (scrollytelling) ---------- */
+.steps { list-style: none; margin: 0; padding: 0; }
+.step-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow);
+  transition: opacity .45s var(--ease), border-color .45s var(--ease), transform .45s var(--ease); }
+.step-card p { margin: 0 0 6px; }
+.step-card p:last-child { margin-bottom: 0; }
+.step-card .btn { margin-top: 8px; }
+.step-k { font-size: 0.8rem; color: var(--ink-3); }
+.step-at { color: var(--ink); font-size: 1.05rem; margin-left: 4px; }
+.step:not(.active) .step-card { opacity: 0.5; }
+.step.active .step-card { border-color: var(--brand); }
+.step.active .step-at { color: var(--accent); }
+.scrolly .if-r, .scrolly.rail .if-v { display: none; }
+.scrolly.rail .if-r { display: inline; }
+.rail-nav { display: none; }
+/* Wide screens: the chart sticks while the steps scroll beside it. */
+.scrolly.vertical { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 20px; align-items: start; }
+.scrolly.vertical .scrolly-chart { position: sticky; top: 72px; }
+.scrolly.vertical .step { min-height: 75vh; display: flex; align-items: center; }
+.scrolly.vertical .step.intro { min-height: 45vh; align-items: flex-start; }
+.scrolly.vertical .step.end { min-height: 55vh; }
+.scrolly.vertical .step:not(.active) .step-card { transform: translateX(6px); }
+/* Phones and tall charts: a swipeable rail of moments under the chart. */
+/* The rail docks to the bottom of the screen while the chart is in view, so a moment and the
+   chart it describes are on screen together. */
+.scrolly.rail .rail-dock { position: sticky; bottom: 0; z-index: 4; margin: 12px -16px 0; padding: 0 0 max(6px, env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line); }
+.scrolly.rail .steps { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 10px 16px 4px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.scrolly.rail .step-card { padding: 10px 14px; font-size: 0.92rem; line-height: 1.45; box-shadow: none; }
+.scrolly.rail .steps::-webkit-scrollbar { display: none; }
+.scrolly.rail .step { flex: 0 0 min(84%, 360px); scroll-snap-align: center; display: flex; }
+.scrolly.rail .step-card { width: 100%; }
+.scrolly.rail .rail-nav { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.rail-pos { min-width: 3.5em; text-align: center; font-size: 0.85rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .step-card { transition: none; }
+  .scrolly.vertical .step:not(.active) .step-card { transform: none; }
+}
