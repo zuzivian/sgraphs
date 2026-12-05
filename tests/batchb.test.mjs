@@ -101,3 +101,15 @@ test("census subzone tables without '- Total' rows: only URA planning areas beco
   assert.deepEqual([...w.cells.keys()], ["ANG MO KIO", "BEDOK", "KALLANG"]);
   assert.ok(w.subzoneTable); assert.deepEqual(w.dropped, ["Ang Mo Kio Town Centre", "Cheng San", "Bedok North", "Lavender"]);
 });
+test("census '<Area>- Total' with any spacing around the dash; a year far short of the best is dropped", () => {
+  const bands = ["0_4", "5_9", "10_14", "15_19", "20_24", "25_29", "30_34", "35_39", "40_44", "45_49", "50_54", "55_59", "60_64", "65_69", "70_74", "75_79", "80_84", "85_and_over"];
+  const mk = (labels, title) => ({ rows: { fields: ["Number", ...bands], records: labels.map((l, i) => ({ _id: i + 1, Number: l, ...Object.fromEntries(bands.map((b) => [b, "800"])) })) }, title });
+  const known = new Set(["ANGMOKIO", "BEDOK", "KALLANG", "PUNGGOL", "TAMPINES"]);
+  const w = areaCellsWide(mk(["Total", "Ang Mo Kio- Total", "Cheng San", "Bedok -Total", "Bedok North", "Kallang - Total", "Punggol-Total", "Tampines -  Total"], "x").rows, { known });
+  assert.deepEqual([...w.cells.keys()], ["ANG MO KIO", "BEDOK", "KALLANG", "PUNGGOL", "TAMPINES"]);
+  assert.deepEqual(w.totalsDropped, []);
+  const full = ["Ang Mo Kio", "Bedok", "Kallang", "Punggol", "Tampines"];
+  const s = buildAreaAgeingCensus([mk(full, "Census of Population 2010"), mk(full.slice(0, 3), "General Household Survey 2015"), mk(full, "Census of Population 2020")], { known, regionOf: () => null, regions: [] });
+  assert.deepEqual(s.periods, ["2010", "2020"], "2015 matched 3 of 5 (< 80%) and is dropped");
+  assert.match(s.stats.columns.tables.find((x) => x.year === 2015).reason, /under 80%/);
+});

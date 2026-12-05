@@ -554,7 +554,7 @@ if (!process.env.SKIP_STORIES) {
       if (tables.length < 2) throw new Error(`no usable planning area by age table (annual: ${annual.length}, census years usable: ${tables.length})`);
       const story = buildAreaAgeingCensus(tables, opts);
       story.sources = tables.map(({ src }) => ({ id: src.id, name: src.name, agency: src.agency }));
-      for (const x of story.stats.columns.tables) log(x.skipped ? `census ${x.year}: SKIPPED, only ${x.areas} planning areas matched (${x.dropped} labels dropped)` : `census ${x.year}: ${x.areas} areas, label column "${x.label}", ${x.columns} age-band columns${x.subzoneTable ? ", subzone table" : ""}; ${x.dropped} non-area labels dropped${x.droppedSample.length ? ` (e.g. ${x.droppedSample.join(" | ")})` : ""}`);
+      for (const x of story.stats.columns.tables) log(x.skipped ? `census ${x.year}: SKIPPED, ${x.reason || `only ${x.areas} planning areas matched`} (${x.dropped} labels dropped${x.droppedSample?.length ? `, e.g. ${x.droppedSample.join(" | ")}` : ""})` : `census ${x.year}: ${x.areas} areas, label column "${x.label}", ${x.columns} age-band columns${x.subzoneTable ? ", subzone table" : ""}; ${x.dropped} non-area labels dropped${x.droppedSample.length ? ` (e.g. ${x.droppedSample.join(" | ")})` : ""}${x.totalsDropped?.length ? `; WARNING "total" rows not matched to an area: ${x.totalsDropped.join(" | ")}` : ""}`);
       log(`areas: ${story.entities.map((e) => `${e.label}[${e.group}]`).join(", ")}; dropped: ${story.stats.dropped.join(", ") || "none"}`);
       return story;
     },

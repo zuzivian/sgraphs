@@ -1071,14 +1071,14 @@ export function areaCellsWide(rows, { known = null } = {}) {
   // subzones, and only its "- Total" rows are used.
   const key = (n) => n.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const names = rows.records.map((r) => String(r[label] ?? "").trim());
-  const hasTotals = names.some((n) => /\s-\s*total$/i.test(n));
-  const subzoneTable = known ? names.some((n) => n && !/^total$/i.test(n) && !known.has(key(n.replace(/\s-\s*total$/i, "")))) : hasTotals || names.length > 60;
+  const hasTotals = names.some((n) => /\s*-\s*total$/i.test(n));
+  const subzoneTable = known ? names.some((n) => n && !/^total$/i.test(n) && !known.has(key(n.replace(/\s*-\s*total$/i, "")))) : hasTotals || names.length > 60;
   const out = new Map(), dropped = [];
   for (const r of rows.records) {
     let n = String(r[label] ?? "").trim();
     if (!n || /^total$/i.test(n)) continue;
-    const isTot = /\s-\s*total$/i.test(n);
-    if (isTot) n = n.replace(/\s-\s*total$/i, "");
+    const isTot = /\s*-\s*total$/i.test(n);
+    if (isTot) n = n.replace(/\s*-\s*total$/i, "");
     else if (!known && subzoneTable && hasTotals) continue;
     if (known && !known.has(key(n))) { dropped.push(n); continue; }
     if (!known && subzoneTable && !hasTotals) { dropped.push(n); continue; }
@@ -1088,7 +1088,7 @@ export function areaCellsWide(rows, { known = null } = {}) {
     for (const { c: col, band } of use) { const v = toNumber(r[col]); if (v == null) continue; c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v; }
     if (c.total > 0) out.set(area, c);
   }
-  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable, dropped };
+  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable, dropped, totalsDropped: dropped.filter((n) => /total/i.test(n)) };
 }
 /** Year of a census or survey table from its title ("Census of Population 2020", "GHS 2015"). */
 export const yearFromTitle = (t) => Number((String(t).match(/\b(19[5-9]\d|20[0-4]\d)\b(?!.*\b(19[5-9]\d|20[0-4]\d)\b)/) || [])[1]) || null;
@@ -1100,8 +1100,12 @@ export function buildAreaAgeingCensus(tables, opts = {}) {
     const w = areaCellsWide(rows, { known: opts.known || null });
     if (w.cells.size < 3) { used.push({ year, title, areas: w.cells.size, skipped: true, dropped: w.dropped.length }); continue; }
     cells.set(Date.UTC(year, 0, 1), w.cells);
-    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length, dropped: w.dropped.length, droppedSample: w.dropped.slice(0, 8) });
+    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length, dropped: w.dropped.length, droppedSample: w.dropped.slice(0, 8), totalsDropped: w.totalsDropped });
   }
+  // Guard: a year matching far fewer areas than the best year is a parsing slip, not a real
+  // change; dropping it keeps bubbles from vanishing for one frame.
+  const best = Math.max(0, ...[...cells.values()].map((m) => m.size));
+  for (const [t, m] of [...cells]) if (m.size < best * 0.8) { cells.delete(t); const u = used.find((x) => x.year === new Date(t).getUTCFullYear()); if (u) Object.assign(u, { skipped: true, reason: `only ${m.size} areas vs ${best} in the best year (under 80%)` }); }
   const story = ageingFromCells(cells, opts);
   story.stats.columns = { layout: "census tables, wide", tables: used };
   story.facts.snapshots = story.periods.slice();
