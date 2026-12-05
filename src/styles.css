@@ -483,3 +483,7 @@ select:disabled, input:disabled { opacity: .55; }
 .week-thumb .bubble-name { font-size: 5.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 1.6px; stroke-linejoin: round; }
 .week-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 0.78rem; color: var(--ink-2); }
 .week-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.week-thumb circle.thumb-dot { fill-opacity: 0.8; stroke: var(--surface); stroke-width: 0.8; }
+.week-thumb circle.thumb-dot.labelled { fill-opacity: 0.95; stroke: var(--ink); stroke-width: 0.5; }
+.week-thumb .thumb-leader { stroke: var(--ink-2); stroke-width: 0.4; }
+.week-thumb .thumb-axis { font-size: 5px; fill: var(--ink-3); }

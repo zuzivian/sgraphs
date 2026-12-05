@@ -142,26 +142,43 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
     const smax = sized ? Math.max(...pts.map((v) => v[2] || 0)) || 1 : 1;
     const r = (v) => (sized && v[2] ? 2 + 8 * Math.sqrt(v[2] / smax) : big ? 4.5 : 4);
     if (big) svg.setAttribute("viewBox", "0 0 240 124");
-    const H0 = big ? 118 : 98, HH = big ? 92 : 74;
+    const H0 = big ? 110 : 98, HH = big ? 84 : 74; // big: room for axis captions
     const at_ = (v) => ({ x: 10 + ((tx(v[0], "x") - ax) / (bx - ax || 1)) * 220, y: H0 - ((tx(v[1], "y") - ay) / (by - ay || 1)) * HH });
-    const order = ents.map((e, i) => ({ e, v: pts[i], ...at_(pts[i]) })).sort((p, q) => (q.v[2] || 0) - (p.v[2] || 0));
-    let marks = order.map((o) => { const c = big ? groupColour(d, o.e.group) : null; return `<circle cx="${f1(o.x)}" cy="${f1(o.y)}" r="${f1(r(o.v))}" class="thumb-dot"${c ? ` style="fill:${c}"` : ""}><title>${esc(o.e.label)}</title></circle>`; }).join("");
-    if (big) {
-      // Name the 3 largest bubbles and the most extreme on each axis (up to 5), skipping any
-      // label that would overlap one already placed.
-      const pick = [...order.slice(0, 3)];
-      for (const f of [(o) => o.x, (o) => -o.x, (o) => -o.y, (o) => o.y]) { const m = order.slice().sort((p, q) => f(q) - f(p))[0]; if (m && !pick.includes(m) && pick.length < 5) pick.push(m); }
-      const placed = [];
-      for (const o of pick) {
-        const name = o.e.label.length > 16 ? `${o.e.label.slice(0, 15)}…` : o.e.label, w = name.length * 3.3, rr = r(o.v);
-        const right = o.x + rr + 2 + w <= 238, x = right ? o.x + rr + 2 : o.x - rr - 2, y = o.y + 2;
-        const box = { x0: right ? x : x - w, x1: right ? x + w : x, y0: y - 6, y1: y + 1 };
-        if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
-        placed.push(box);
-        marks += `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${right ? "start" : "end"}" class="thumb-name bubble-name">${esc(name)}</text>`;
+    const order = ents.map((e, i) => ({ e, v: pts[i], ...at_(pts[i]), r: r(pts[i]) })).sort((p, q) => (q.v[2] || 0) - (p.v[2] || 0));
+    const dot = (o, top) => { const c = big ? groupColour(d, o.e.group) : null; return `<circle cx="${f1(o.x)}" cy="${f1(o.y)}" r="${f1(o.r)}" class="thumb-dot${top ? " labelled" : ""}"${c ? ` style="fill:${c}"` : ""}><title>${esc(o.e.label)}</title></circle>`; };
+    if (!big) { svg.innerHTML = label + order.map((o) => dot(o)).join(""); return svg; }
+    // Labels: the 3 largest bubbles and the most extreme on each axis (up to 5). Each label is
+    // anchored to its own bubble, pushed away from the cluster's centre; it may not cover any
+    // other bubble or label (else it is skipped), and gets a hairline leader if set apart.
+    const pick = order.slice(0, 3);
+    for (const f of [(o) => o.x, (o) => -o.x, (o) => -o.y, (o) => o.y]) { const m = order.slice().sort((p, q) => f(q) - f(p))[0]; if (m && !pick.includes(m) && pick.length < 5) pick.push(m); }
+    const cx = order.reduce((a, o) => a + o.x, 0) / order.length, cy = order.reduce((a, o) => a + o.y, 0) / order.length;
+    const hitsCircle = (b, self) => order.some((o) => o !== self && o.x + o.r > b.x0 && o.x - o.r < b.x1 && o.y + o.r > b.y0 && o.y - o.r < b.y1);
+    const boxes = [], labels = [], labelled = new Set();
+    for (const o of pick) {
+      const name = o.e.label.length > 16 ? `${o.e.label.slice(0, 15)}…` : o.e.label, w = name.length * 3.1, h = 6;
+      const away = Math.atan2(o.y - cy, o.x - cx);
+      let done = null;
+      for (const dist of [o.r + 2, o.r + 8, o.r + 14]) {
+        for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, Math.PI]) {
+          const a = away + da, px = o.x + Math.cos(a) * dist, py = o.y + Math.sin(a) * dist;
+          const right = Math.cos(a) >= 0;
+          const b = { x0: right ? px : px - w, x1: right ? px + w : px, y0: py - h / 2, y1: py + h / 2 };
+          if (b.x0 < 2 || b.x1 > 238 || b.y0 < 14 || b.y1 > 112) continue;
+          if (hitsCircle(b, o) || boxes.some((q) => b.x0 < q.x1 && b.x1 > q.x0 && b.y0 < q.y1 && b.y1 > q.y0)) continue;
+          done = { b, px, py, right, dist, a }; break;
+        }
+        if (done) break;
       }
+      if (!done) continue;
+      boxes.push(done.b); labelled.add(o);
+      const lead = done.dist > o.r + 3 ? `<line x1="${f1(o.x + Math.cos(done.a) * o.r)}" y1="${f1(o.y + Math.sin(done.a) * o.r)}" x2="${f1(done.px)}" y2="${f1(done.py)}" class="thumb-leader"/>` : "";
+      labels.push(`${lead}<text x="${f1(done.px)}" y="${f1(done.py + 2)}" text-anchor="${done.right ? "start" : "end"}" class="thumb-name bubble-name">${esc(name)}</text>`);
     }
-    svg.innerHTML = label + marks;
+    // Labelled bubbles are drawn last, on top; muted axis captions say what x and y are.
+    const cap = (a) => `${a.label}${a.scale === "log" ? " (log)" : ""}`;
+    const axes = d.x && d.y ? `<text x="236" y="121" text-anchor="end" class="thumb-axis">${esc(cap(d.x))} →</text><text x="4" y="21" class="thumb-axis">↑ ${esc(cap(d.y))}</text>` : "";
+    svg.innerHTML = label + axes + order.filter((o) => !labelled.has(o)).map((o) => dot(o)).join("") + [...labelled].map((o) => dot(o, true)).join("") + labels.join("");
   }
   return svg;
 }

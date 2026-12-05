@@ -1128,8 +1128,23 @@ test("Story of the week bubbles carry the story's region colours, a few labels a
   const fills = await p.locator("#story-week .week-thumb circle").evaluateAll((cs) => [...new Set(cs.map((c) => c.style.fill))]);
   assert.ok(fills.length >= 3, `region colours: ${fills.join(", ")}`);
   const names = await p.locator("#story-week .bubble-name").allTextContents();
-  assert.ok(names.length >= 3 && names.length <= 5, names.join(", "));
+  assert.ok(names.length >= 2 && names.length <= 5, names.join(", "));
   assert.deepEqual(await p.locator("#story-week .week-legend span").allTextContents(), ["Central", "East", "North", "North-East", "West"]);
+  // Every label sits by its own bubble: its box covers no other bubble, and no two labels overlap.
+  const clash = await p.evaluate(() => {
+    const svg = document.querySelector("#story-week .week-thumb svg");
+    const circles = [...svg.querySelectorAll("circle")].map((c) => ({ x: +c.getAttribute("cx"), y: +c.getAttribute("cy"), r: +c.getAttribute("r"), name: c.querySelector("title")?.textContent }));
+    const out = [], boxes = [];
+    for (const t of svg.querySelectorAll(".bubble-name")) {
+      const b = t.getBBox(), own = circles.filter((c) => t.textContent.startsWith(c.name.slice(0, 15)));
+      for (const c of circles) if (!own.includes(c) && c.x + c.r > b.x + 0.5 && c.x - c.r < b.x + b.width - 0.5 && c.y + c.r > b.y + 0.5 && c.y - c.r < b.y + b.height - 0.5) out.push(`${t.textContent} covers ${c.name}`);
+      for (const q of boxes) if (b.x < q.x + q.width && b.x + b.width > q.x && b.y < q.y + q.height && b.y + b.height > q.y) out.push(`${t.textContent} overlaps another label`);
+      boxes.push(b);
+    }
+    return out;
+  });
+  assert.deepEqual(clash, []);
+  assert.match(await p.locator("#story-week .thumb-axis").first().textContent(), /→|↑/);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
