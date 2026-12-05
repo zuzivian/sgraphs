@@ -3,7 +3,7 @@
 // The x scale is fixed across all years, so a bar's length always means the same number of people.
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
-import { medianAge } from "./storydata.js";
+import { medianAge } from "./storyutil.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -36,7 +36,7 @@ export function mountPyramid(root, data, opts = {}) {
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;
     const narrow = W < 560, rowH = narrow ? 17 : 21, mid = narrow ? 44 : 56;
-    const M = { t: 30, r: 12, b: 42, l: 12 };
+    const M = { t: 30, r: 20, b: 42, l: 20 }; // room for the outermost tick label
     const H = M.t + B * rowH + M.b, half = (W - M.l - M.r - mid) / 2, cx = M.l + half + mid / 2;
     const ticks = niceTicks(0, max, narrow ? 3 : 4), x1 = ticks.at(-1);
     const len = (v) => (v / x1) * half;

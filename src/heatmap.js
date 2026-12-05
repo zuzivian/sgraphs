@@ -38,28 +38,35 @@ export function mountHeatmap(root, data, opts = {}) {
   let W = 0, parts = null, tableAt = -1;
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;
-    const stack = W < 640, gap = 28, yl = 34;
+    const stack = W < 640, gap = 28, yl = 34, T = stack ? 48 : 34; // T: top of the grid (two-line titles when stacked)
     const pw = stack ? W - yl : (W - yl * 2 - gap) / 2;
     const cw = pw / 12, ch = Math.max(5, Math.min(11, Math.floor((stack ? 300 : 420) / N)));
-    const ph = 34 + N * ch + 56;
+    const ph = T + N * ch + 56;
     const H = stack ? ph * 2 + 8 : ph;
     tl.plot.innerHTML = "";
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "chart heatmap-svg", role: "img", "aria-label": opts.describe || "" }, tl.plot);
     const panels = data.panels.map((p, pi) => {
       const ox = stack ? yl : yl + pi * (pw + yl + gap), oy = stack ? pi * (ph + 8) : 0;
       const g = el("g", { transform: `translate(${ox},${oy})` }, svg);
-      el("text", { x: 0, y: 12, class: "axis-label" }, g).textContent = `${p.label} (${p.unit})`;
-      data.months.forEach((m, k) => { if (!stack || k % 2 === 0) el("text", { x: k * cw + cw / 2, y: 28, "text-anchor": "middle", class: "tick" }, g).textContent = m; });
+      const title = el("text", { x: stack ? -yl : 0, y: 12, class: "axis-label" }, g);
+      if (stack) {
+        // Wrap the title by words to the width available (about 6.6 px per character).
+        const max = Math.max(16, Math.floor(W / 6.6)), lines = [""];
+        for (const w of `${p.label} (${p.unit})`.split(" ")) { if ((lines.at(-1) + " " + w).trim().length > max) lines.push(w); else lines[lines.length - 1] = (lines.at(-1) + " " + w).trim(); }
+        lines.slice(0, 2).forEach((l, k) => { el("tspan", { x: -yl, dy: k ? "1.2em" : null }, title).textContent = l; });
+      }
+      else title.textContent = `${p.label} (${p.unit})`;
+      data.months.forEach((m, k) => { if (!stack || k % 2 === 0) el("text", { x: k * cw + cw / 2, y: T - 6, "text-anchor": "middle", class: "tick" }, g).textContent = m; });
       const rows = [];
       for (let i = 0; i < N; i++) {
-        const y = 34 + i * ch;
+        const y = T + i * ch;
         if (i % 5 === 0 || i === N - 1) el("text", { x: -6, y: y + ch / 2, dy: "0.32em", "text-anchor": "end", class: "tick" }, g).textContent = data.periods[i];
         const cells = p.values[i].map((v, k) => el("rect", { x: k * cw + 0.5, y: y + 0.5, width: Math.max(1, cw - 1), height: Math.max(1, ch - 1), fill: v == null ? "transparent" : scales[pi].color(v), class: v == null ? "hm-cell empty" : "hm-cell" }, g));
         rows.push(cells);
       }
       const mark = el("rect", { x: -1, width: 12 * cw + 2, height: ch + 1, class: "hm-current" }, g);
       // Colour legend.
-      const ly = 34 + N * ch + 14, lw = Math.min(12 * cw, 220);
+      const ly = T + N * ch + 14, lw = Math.min(12 * cw, 220);
       const grad = el("linearGradient", { id: `hm-grad-${opts.id || "h"}-${pi}` }, el("defs", {}, g));
       scales[pi].stops.forEach((c, k) => el("stop", { offset: `${(k / (scales[pi].stops.length - 1)) * 100}%`, "stop-color": c }, grad));
       el("rect", { x: 0, y: ly, width: lw, height: 10, fill: `url(#hm-grad-${opts.id || "h"}-${pi})`, rx: 2 }, g);
@@ -69,7 +76,7 @@ export function mountHeatmap(root, data, opts = {}) {
       g.addEventListener("pointermove", (ev) => {
         const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
         const loc = pt.matrixTransform(g.getScreenCTM().inverse());
-        const k = Math.floor(loc.x / cw), i = Math.floor((loc.y - 34) / ch);
+        const k = Math.floor(loc.x / cw), i = Math.floor((loc.y - T) / ch);
         if (k < 0 || k > 11 || i < 0 || i >= N || i > tl.period) { tip.style.display = "none"; return; }
         const v = p.values[i][k], raw = p.raw?.[i][k];
         tip.innerHTML = `<strong>${esc(data.months[k])} ${esc(data.periods[i])}</strong><div>${v == null ? "no figure" : p.scale === "diverging" ? `<b>${scales[pi].fmt(v)} ${p.unit}</b> vs average${raw != null ? ` (${raw.toFixed(1)} ${p.unit})` : ""}` : `<b>${scales[pi].fmt(v)} ${p.unit}</b>`}</div>`;
@@ -79,16 +86,16 @@ export function mountHeatmap(root, data, opts = {}) {
         tip.style.top = `${Math.max(4, ev.clientY - rb.top - tip.offsetHeight - 10)}px`;
       });
       g.addEventListener("pointerleave", () => { tip.style.display = "none"; });
-      return { rows, mark, ch };
+      return { rows, mark, ch, T };
     });
     return { panels };
   }
   tl.onDraw((f) => {
     if (!W || !parts) parts = build();
     const cur = Math.round(f);
-    for (const { rows, mark, ch } of parts.panels) {
+    for (const { rows, mark, ch, T } of parts.panels) {
       rows.forEach((cells, i) => { const show = i <= cur ? "visible" : "hidden"; if (cells[0].getAttribute("visibility") !== show) cells.forEach((c) => c.setAttribute("visibility", show)); });
-      mark.setAttribute("y", 34 + cur * ch - 0.5);
+      mark.setAttribute("y", T + cur * ch - 0.5);
     }
     const t = data.panels.find((p) => p.id === "temp"), r = data.panels.find((p) => p.id === "rain");
     const tv = t.raw[cur].filter((v) => v != null), rv = r.values[cur].filter((v) => v != null);

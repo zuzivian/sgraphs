@@ -113,3 +113,16 @@ test("census '<Area>- Total' with any spacing around the dash; a year far short 
   assert.deepEqual(s.periods, ["2010", "2020"], "2015 matched 3 of 5 (< 80%) and is dropped");
   assert.match(s.stats.columns.tables.find((x) => x.year === 2015).reason, /under 80%/);
 });
+test("the browser never loads the build-time builders (storydata.js)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const seen = new Set(), stack = ["app.js"];
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/^\s*import\s[^;]*?from\s+"\.\/([\w.-]+)"/gm)) stack.push(m[1]);
+  }
+  assert.ok(seen.has("storypage.js") && seen.has("barrace.js") && seen.has("pyramid.js"));
+  assert.ok(!seen.has("storydata.js"), `browser import graph: ${[...seen].join(", ")}`);
+});

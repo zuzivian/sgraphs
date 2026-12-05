@@ -2,6 +2,8 @@
 // tests on fixtures; the browser only reads the resulting dist/stories/<slug>.json.
 // Rule: everything a story says is computed here from the numbers it draws.
 import { parsePeriod, formatPeriod, toNumber, detectWide } from "./parse.js";
+import { PYRAMID_BANDS, medianAge, recoveryAt } from "./storyutil.js";
+export { PYRAMID_BANDS, medianAge, recoveryAt };
 
 const norm = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 const pretty = (v) => norm(v).toLowerCase().replace(/(^|[\s/-])\w/g, (c) => c.toUpperCase());
@@ -288,10 +290,6 @@ export function visitorFacts(months, totalValues, entities, { minBase = 100000, 
   };
 }
 /** Recovery value for one entity at period i: % of the same calendar month in 2019 (null if unknown). */
-export function recoveryAt(entity, i, periodMonth) {
-  const v = entity.values[i], b = entity.base2019?.[periodMonth];
-  return v == null || !b ? null : (v / b) * 100;
-}
 
 // ---------- story 3: resident population pyramid ----------
 const ETHNIC = /\b(chinese|malays?|indians?|other ethnic|others)\b/;
@@ -306,7 +304,6 @@ export function parseAgeSex(label) {
   if ((m = l.match(/(\d+)\s*years?\s*(?:&|and)\s*(?:over|above)/)) || (m = l.match(/(\d+)\s*\+/))) return { sex, lo: +m[1], hi: Infinity };
   return null;
 }
-export const PYRAMID_BANDS = [...Array.from({ length: 17 }, (_, i) => [i * 5, i * 5 + 4]), [85, Infinity]];
 export const bandLabel = ([lo, hi]) => (hi === Infinity ? `${lo}+` : `${lo}–${hi}`);
 /**
  * "Singapore is getting older": residents by 5-year age band and sex, per year. The top band is
@@ -387,16 +384,6 @@ export function buildPyramid(rows) {
   };
 }
 /** Median age estimated from 5-year bands (linear within the band holding the middle person). */
-export function medianAge(counts) {
-  const n = counts.reduce((a, b) => a + b, 0);
-  let acc = 0;
-  for (let i = 0; i < counts.length; i++) {
-    const [lo, hi] = PYRAMID_BANDS[i];
-    if (acc + counts[i] >= n / 2) return hi === Infinity ? null : lo + ((n / 2 - acc) / counts[i]) * 5;
-    acc += counts[i];
-  }
-  return null;
-}
 export function pyramidFacts(periods, data) {
   const at = (i) => {
     const both = data[i].M.map((m, k) => m + data[i].F[k]);

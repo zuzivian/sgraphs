@@ -4,7 +4,7 @@
 // Bars share one colour: identity is the direct label on every bar, never colour.
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
-import { recoveryAt } from "./storydata.js";
+import { recoveryAt } from "./storyutil.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -100,7 +100,7 @@ export function mountBarRace(root, data, opts = {}) {
     el("text", { x: M.l + iw / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = V.axis;
     if (V.ref) { el("line", { x1: X(V.ref), x2: X(V.ref), y1: M.t - 10, y2: M.t + n * rowH, class: "ref-line" }, svg); el("text", { x: X(V.ref) + 4, y: M.t - 12, class: "guide-label" }, svg).textContent = "2019 level"; }
     if (x0 < 0) el("line", { x1: X(0), x2: X(0), y1: M.t - 6, y2: M.t + n * rowH, class: "zero-line" }, svg);
-    const total = el("text", { x: M.l, y: 14, class: "race-total" }, svg);
+    const total = el("text", { x: narrow ? 0 : M.l, y: 14, class: "race-total" }, svg);
     const bars = new Map();
     const layer = el("g", {}, svg);
     for (const e of V.entities) {
@@ -131,7 +131,7 @@ export function mountBarRace(root, data, opts = {}) {
     const ti = data.total?.values[Math.round(f)];
     if (ti != null) {
       const b = data.total.base2019?.[monthOf(data.periods[Math.round(f)])];
-      total.textContent = `All visitors: ${formatNumber(ti, "compact")}${b ? ` · ${Math.round((ti / b) * 100)}% of ${data.periods[Math.round(f)].slice(0, 3)} 2019` : ""}`;
+      total.textContent = `${W < 420 ? "All" : "All visitors"}: ${formatNumber(ti, "compact")}${b ? ` · ${Math.round((ti / b) * 100)}% of ${data.periods[Math.round(f)].slice(0, 3)} 2019` : ""}`;
     } else total.textContent = "";
     for (const { gg, r, name, val, over, e } of bars.values()) {
       const a = pi.get(e.id), b = pj.get(e.id);
