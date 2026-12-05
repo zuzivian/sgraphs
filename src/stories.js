@@ -9,11 +9,15 @@ const sgd = (v) => `S$${formatNumber(v)}`;
 const yieldPct = (e) => `${(e.y * 100).toFixed(1)}%`;
 const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
 const big = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(2).replace(/\.?0+$/, "")} million` : formatNumber(Math.round(v)));
+/** "the United States", "the Netherlands"; other names as they are. */
+const the = (name) => (/^(united |netherlands|philippines|czech republic|republic of|korea, republic|russian federation|dominican republic|bahamas|maldives|gambia|united arab)/i.test(name) ? `the ${name}` : name);
+const ORDINAL = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export const STORIES = [
   {
     slug: "hdb-towns",
+    topic: "housing",
     title: "HDB towns, priced and rented",
     kicker: "Housing",
     teaser: "Every HDB town as a bubble: what a 4-room flat sells for against what it rents for, quarter by quarter.",
@@ -35,6 +39,13 @@ export const STORIES = [
       "Prices are for resale applications; rents are for approved renting-out-of-flat applications. Neither is adjusted for inflation.",
       d?.groups ? "Colour is the town's URA planning region (Master Plan 2019). Two HDB towns aren't single planning areas and are mapped by hand: Kallang/Whampoa (Kallang planning area, Central) and Central Area (several Central planning areas)." : "",
     ].filter(Boolean),
+    spotlight: (f, d) => {
+      // The quarter with the biggest one-quarter rise in the median (across towns) 4-room price.
+      const mid = d.periods.map((_, i) => { const xs = d.entities.map((e) => e.values[i]?.[0]).filter((v) => v != null).sort((a, b) => a - b); return xs.length >= 10 ? xs[Math.floor(xs.length / 2)] : null; });
+      let best = null;
+      for (let i = 1; i < mid.length; i++) if (mid[i] != null && mid[i - 1] != null) { const r = (mid[i] / mid[i - 1] - 1) * 100; if (!best || r > best.r) best = { i, r }; }
+      return best && best.r > 0 ? { at: d.periods[best.i], hook: `${d.periods[best.i]}: the middle town's 4-room resale price jumped ${best.r.toFixed(1)}% in a single quarter, the biggest one-quarter rise since ${d.periods[0]}.` } : null;
+    },
     sources: [
       { id: "d_b51323a474ba789fb4cc3db58a3116d4", name: "Median Resale Prices for Registered Applications by Town and Flat Type", agency: "Housing & Development Board" },
       { id: "d_23000a00c52996c55106084ed0339566", name: "Median Rent by Town and Flat Type", agency: "Housing & Development Board" },
@@ -42,6 +53,7 @@ export const STORIES = [
   },
   {
     slug: "visitors-recovery",
+    topic: "tourism",
     title: "Who came back first",
     kicker: "Tourism",
     teaser: "Visitors by country of residence, month by month: the April 2020 collapse, and the order in which they returned.",
@@ -63,10 +75,12 @@ export const STORIES = [
       "Lunar New Year falls in January in some years and February in others, so those two months can swing for reasons that have nothing to do with recovery.",
       "Markets that sent fewer than 100,000 visitors in 2019 are left out of the “% of 2019” view, because small bases swing wildly.",
     ],
+    spotlight: (f) => f?.apr2020 && { at: "Apr 2020", hook: `April 2020: visitor arrivals fell to ${big(f.apr2020.arrivals)}${f.apr2020.pct != null ? `, ${f.apr2020.pct < 1 ? "under 1" : Math.round(f.apr2020.pct)}% of April 2019` : ""}.` },
     sources: [],
   },
   {
     slug: "ageing",
+    topic: "population",
     title: "Singapore is getting older",
     kicker: "Population",
     teaser: "Residents by age and sex, year by year: watch the pyramid turn into a column.",
@@ -84,10 +98,14 @@ export const STORIES = [
       "The median age here is estimated from 5-year bands, so it is approximate.",
       "85 and over is one band throughout, because earlier years don't split it further.",
     ],
+    spotlight: (f) => f && (f.crossover
+      ? { at: String(f.crossover), hook: `${f.crossover}: for the first time, more residents were 65 or over than under 15.` }
+      : { at: f.last.year, hook: `${f.last.year}: ${f.last.over65.toFixed(1)}% of residents were 65 or over, up from ${f.first.over65.toFixed(1)}% in ${f.first.year}.` }),
     sources: [],
   },
   {
     slug: "climate",
+    topic: "environment",
     title: "Four decades of weather, month by month",
     kicker: "Climate",
     teaser: "Every month since the 1980s as a coloured square: temperature against its usual level, and rainfall.",
@@ -105,10 +123,12 @@ export const STORIES = [
       "Monthly figures from one climate station, not an island-wide average.",
       "The latest year is shown only as far as it has data; it is left out of the warmest/coolest and wettest/driest year rankings.",
     ],
+    spotlight: (f) => f?.hottestAnom && { at: String(f.hottestAnom.year), hook: `${MONTHS[f.hottestAnom.month]} ${f.hottestAnom.year} ran ${f.hottestAnom.c.toFixed(1)} °C above its 1991–2020 average, more than any other month in the series.` },
     sources: [],
   },
   {
     slug: "coe",
+    topic: "transport",
     title: "The price of a car licence",
     kicker: "Transport",
     teaser: "Monthly COE premiums by category, with the quota of certificates underneath.",
@@ -128,10 +148,12 @@ export const STORIES = [
       "Cat C is goods vehicles and buses, Cat D motorcycles, Cat E open to any vehicle except motorcycles.",
       "Premiums are not adjusted for inflation.",
     ].filter(Boolean),
+    spotlight: (f) => { const a = f?.cats.find((c) => c.label === "Cat A"); return a && { at: a.peakAt, hook: `${a.peakAt}: a Cat A certificate averaged S$${formatNumber(a.peak)}, its highest month since ${f.from}.` }; },
     sources: [],
   },
   {
     slug: "throughput",
+    topic: "transport",
     title: "Ships and planes through the pandemic",
     kicker: "Trade & travel",
     teaser: "Containers through the port and passengers through Changi, month by month since 2000.",
@@ -151,10 +173,12 @@ export const STORIES = [
       "Container throughput is counted in twenty-foot equivalent units and includes transhipment (boxes moved from ship to ship), so it reflects regional trade, not only Singapore's own.",
       "Passenger counts are as published for Changi Airport (arrivals, departures and transit).",
     ].filter(Boolean),
+    spotlight: (f) => f?.air.trough && { at: f.air.trough.at, hook: `${f.air.trough.at}: Changi handled ${Math.round(f.air.trough.pctOf2019) < 1 ? "under 1" : Math.round(f.air.trough.pctOf2019)}% of its 2019 monthly average passengers, its lowest month of the pandemic.` },
     sources: [],
   },
   {
     slug: "women-at-work",
+    topic: "labour",
     title: "Women at work, by age",
     kicker: "Jobs",
     teaser: "The share of men and women in each age band who are working or looking for work, year by year.",
@@ -173,8 +197,128 @@ export const STORIES = [
       "Residents only (citizens and permanent residents).",
       "Survey methods have changed over the years, so small differences between distant years should be read with care.",
     ].filter(Boolean),
+    spotlight: (f) => f && { at: f.last, hook: `${f.last}: among women aged ${f.biggestRise.band}, labour-force participation was ${f.biggestRise.women.toFixed(1)} percentage points higher than in ${f.first}, the biggest rise of any age band.` },
     sources: [],
+  },
+  {
+    slug: "household-income",
+    topic: "labour",
+    title: "Household income, decile by decile",
+    kicker: "Income",
+    teaser: "Ten slices of Singapore's working households, from the lowest-earning tenth to the highest, year by year, with inequality on its own scale.",
+    entityLabel: "Decile",
+    narrative: (f) => f && [
+      `Households are ranked by income and split into ten equal groups (deciles): the 1st is the lowest-earning tenth, the 10th the highest. Each line is one decile's average monthly household income${f.measure.fromWork ? " from work" : ""}${f.measure.perMember ? " per household member" : ""}, ${f.measure.real ? `adjusted for inflation${f.measure.base ? ` (S$ at ${f.measure.base} prices)` : ""}` : "in nominal dollars (not adjusted for inflation)"}. ${f.drawn.length} of the 10 deciles are drawn; the rest lie between them.`,
+      `From ${f.from} to ${f.to}, the 1st decile went from S$${formatNumber(Math.round(f.deciles[0].first))} to S$${formatNumber(Math.round(f.deciles[0].last))} (${pct(f.deciles[0].growthPct)}), the 5th from S$${formatNumber(Math.round(f.deciles[4].first))} to S$${formatNumber(Math.round(f.deciles[4].last))} (${pct(f.deciles[4].growthPct)}), and the 10th from S$${formatNumber(Math.round(f.deciles[9].first))} to S$${formatNumber(Math.round(f.deciles[9].last))} (${pct(f.deciles[9].growthPct)}).`,
+    ],
+    notice: (f) => f && [
+      `The 10th decile's average was ${f.ratio10to1[0].toFixed(1)} times the 1st decile's in ${f.from}, and ${f.ratio10to1[1].toFixed(1)} times in ${f.to}.`,
+      `Fastest growth over the whole period: the ${ORDINAL(f.fastest.d)} decile (${pct(f.fastest.growthPct)}); slowest: the ${ORDINAL(f.slowest.d)} (${pct(f.slowest.growthPct)}).`,
+      f.gini ? `The lower panel is the Gini coefficient (0 if every household earned the same, 1 if one household earned everything), on its own axis, which does not start at zero. ${f.gini.series.map((g) => `${g.id === "after" ? "After government transfers and taxes" : "From work, before transfers and taxes"}: ${g.first.v.toFixed(3)} in ${g.first.at}, ${g.last.v.toFixed(3)} in ${g.last.at}, highest ${g.peak.v.toFixed(3)} in ${g.peak.at}`).join("; ")}.` : "",
+      `Incomes and the Gini sit on separate panels and scales; seeing them move together doesn't show what drove either.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      f.measure.real ? `Real terms: adjusted for inflation as published${f.measure.base ? `, in ${f.measure.base} dollars` : ""}.` : `Nominal: these are current dollars, not adjusted for inflation, so part of every rise is price increases. ${f.realChangeTables ? "The inflation-adjusted decile tables in the catalogue give year-on-year changes, not levels, so they can't be drawn on this axis." : "No inflation-adjusted decile table was found in the catalogue for this build."}`,
+      f.measure.perMember ? "Income is per household member (household income divided by the number of members), so larger households don't look richer just for being larger." : "Income is for the whole household, not per person: a household with more earners can rank higher without anyone earning more.",
+      f.gini && f.gini.perMember !== f.measure.perMember ? `The Gini is computed on income ${f.gini.perMember ? "per household member" : "per household"}, which is not quite the measure drawn above it.` : "",
+      f.measure.cpf ? `Income ${f.measure.cpf} employer CPF contributions.` : "",
+      "Resident employed households only: households where no one works, such as many retiree households, are not in these figures.",
+      "Deciles are re-ranked every year, so the 1st decile in one year is not the same households as in another.",
+      f.missingYears.length ? `No figures for ${f.missingYears.join(", ")}: the lines break there rather than bridging the gap.` : "",
+    ].filter(Boolean),
+    sources: [],
+    spotlight: (f) => {
+      const g = f?.gini?.series.find((x) => x.id === "after") || f?.gini?.series[0];
+      if (g) return { at: g.peak.at, hook: `${g.peak.at}: the Gini coefficient${g.id === "after" ? " (after transfers and taxes)" : ""} peaked at ${g.peak.v.toFixed(3)}; by ${g.last.at} it was ${g.last.v.toFixed(3)}.` };
+      return f && { at: f.to, hook: `${f.to}: the highest-earning tenth of households averaged ${f.ratio10to1[1].toFixed(1)} times the lowest tenth's income.` };
+    },
+  },
+  {
+    slug: "trade-partners",
+    topic: "economy",
+    title: "Who Singapore trades with",
+    kicker: "Trade",
+    teaser: "Every major trading partner as a bubble: what Singapore sells it against what it buys from it, year by year since the 1970s.",
+    entityLabel: "Partner",
+    narrative: (f) => f && [
+      `Each bubble is a trading partner. Left to right is the value of goods Singapore exported to it in the year; bottom to top, the value it imported from it. Bubble area is the two added together. Both axes are on a log scale, so equal distances mean equal multiples.`,
+      f.leaders.first && f.leaders.last ? `The biggest partner by total goods trade was ${the(f.leaders.first.label)} in ${f.leaders.first.at} and ${the(f.leaders.last.label)} in ${f.leaders.last.at}.${f.leaders.changes.length ? ` The top spot changed hands ${f.leaders.changes.length === 1 ? "once" : `${f.leaders.changes.length} times`}: ${list(f.leaders.changes.map((c) => `${the(c.to)} overtook ${the(c.from)} in ${c.at}`))}.` : ""}` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      `The diagonal line is balanced trade: partners below it buy more from Singapore than they sell to it. In ${f.to}, Singapore exported more than it imported with ${f.surplusWith} of the ${f.partners} partners shown.`,
+      f.risers.length ? `Biggest gain in share of the trade shown, ${f.from} to ${f.to}: ${list(f.risers.filter((r) => r.d > 0).map((r) => `${r.label} (${r.a.toFixed(1)}% to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.fallers.length ? `Biggest fall: ${list(f.fallers.filter((r) => r.d < 0).map((r) => `${r.label} (${r.a.toFixed(1)}% to ${r.b.toFixed(1)}%)`))}.` : "",
+      `Exports and imports are drawn against each other, not as cause and effect: a partner's position reflects supply chains, prices and re-exports.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      `Nominal Singapore dollars, not adjusted for inflation or exchange rates.${f.unitInferred ? " The table doesn't state its unit; its totals only make sense in thousands of dollars, so they are scaled to billions on that basis." : ""}`,
+      "Merchandise (goods) only; services trade is not included. Exports include re-exports, goods that pass through Singapore.",
+      `The ${f.partners} largest partners in ${f.to} are drawn${f.dropped ? `; ${f.dropped} smaller ones are left out` : ""}. Regions and totals in the table are used only for colour, never drawn as bubbles.`,
+      "Country names and borders follow the table, which lists some partners differently in different decades.",
+    ],
+    sources: [],
+    spotlight: (f) => {
+      const c = f?.leaders.changes.at(-1);
+      return c ? { at: c.at, hook: `${c.at}: ${the(c.to)} overtook ${the(c.from)} as Singapore's biggest trading partner in goods.` }
+        : f && { at: f.to, hook: `${f.to}: ${the(f.top5[0].label)} was Singapore's biggest trading partner in goods.` };
+    },
+  },
+  {
+    slug: "industries",
+    topic: "economy",
+    title: "What Singapore makes",
+    kicker: "Economy",
+    teaser: "The economy industry by industry, year by year: how factories, ports, banks and shops traded places.",
+    entityLabel: "Industry",
+    entityPlural: "industries",
+    narrative: (f) => f && [
+      `Each bar is an industry's value added in the year: what it produced minus what it used up. Switch to "% of GDP" to see each industry's share of the whole economy, which takes out the growth of everything.`,
+      `${f.top.first} was the largest industry in ${f.from}; ${f.top.last} in ${f.to}.${f.unitKnown ? ` GDP at current prices went from S$${f.gdp.first < 10 ? f.gdp.first.toFixed(1) : formatNumber(Math.round(f.gdp.first))} billion to S$${formatNumber(Math.round(f.gdp.last))} billion.` : ""}`,
+    ],
+    notice: (f) => f && [
+      f.risers.length ? `Biggest gains in share of GDP: ${list(f.risers.map((r) => `${r.label} (${r.a.toFixed(1)}% in ${r.at} to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.fallers.length ? `Biggest falls: ${list(f.fallers.map((r) => `${r.label} (${r.a.toFixed(1)}% in ${r.at} to ${r.b.toFixed(1)}%)`))}.` : "",
+      f.jump ? `The sharpest one-year shift was ${f.jump.label} in ${f.jump.at}: ${f.jump.d > 0 ? "up" : "down"} ${Math.abs(f.jump.d).toFixed(1)} percentage points of GDP.` : "",
+      `A falling share doesn't mean an industry shrank; the others may simply have grown faster. Compare with the value view.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      `Current prices: nominal, not adjusted for inflation.${f.unitInferred ? " The table doesn't state its unit; its GDP total only makes sense in millions of dollars, so it is scaled on that basis." : ""}`,
+      "Shares are of GDP at current market prices, which also includes taxes on products, so industry shares add up to a little under 100%.",
+      "Industry definitions follow Singapore's standard industrial classification and have been revised over the years; the table maps older years onto the current classification.",
+      f.nestRatio != null && f.nestRatio > 1.05 ? "Some rows in the table may be sub-industries of others, so the bars can overlap." : "",
+    ].filter(Boolean),
+    sources: [],
+    spotlight: (f) => f?.jump && { at: f.jump.at, hook: `${f.jump.at}: ${f.jump.label}'s share of the economy ${f.jump.d > 0 ? "jumped" : "fell"} ${Math.abs(f.jump.d).toFixed(1)} points in a single year.` },
   },
 ];
 
 export const storyBySlug = (slug) => STORIES.find((s) => s.slug === slug);
+
+/** ISO 8601 week number and week-year of a date (in UTC). Pure. */
+export function isoWeek(date) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day); // the Thursday of this week decides its year
+  const y0 = Date.UTC(d.getUTCFullYear(), 0, 1);
+  return { year: d.getUTCFullYear(), week: Math.ceil(((d - y0) / 86400000 + 1) / 7) };
+}
+/**
+ * Story of the week: rotates through STORIES by ISO week number. Deterministic. `ok(story)` says
+ * whether a story can be shown (its data is in this build); if the week's story can't, the next
+ * one in the rotation is used, so the slot never opens a story with no data. null if none can.
+ */
+export function storyOfWeek(date = new Date(), stories = STORIES, ok = () => true) {
+  const { year, week } = isoWeek(date);
+  for (let k = 0; k < stories.length; k++) {
+    const story = stories[(week - 1 + k) % stories.length];
+    if (ok(story)) return { story, week, year, skipped: k };
+  }
+  return null;
+}
+/** Where a story opens when spotlighted, and its one-line hook; null if its data can't say. */
+export function spotlightFor(story, data) {
+  let sp = null;
+  try { sp = story.spotlight?.(data?.facts, data) || null; } catch { sp = null; }
+  if (!sp || !data?.periods?.includes(sp.at)) return null;
+  return { ...sp, index: data.periods.indexOf(sp.at) };
+}

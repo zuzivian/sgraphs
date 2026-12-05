@@ -1,5 +1,6 @@
 import { CONFIG } from "./config.js";
 import { loadCatalog, loadMoreCatalog, loadRows, loadDatasetMeta, prefetchRows } from "./api.js";
+import { recordPlan, renderRecords } from "./records.js";
 import {
   isChartable, buildIndex, search, inferSpec, buildSeries, detectWide, wideToLong,
   humanize, guessUnit, formatNumber, formatPeriod, profileColumns, formatBytes,
@@ -10,6 +11,7 @@ import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, downloa
 import { FEATURED } from "./featured.js";
 import { renderStory, renderStoryShelf } from "./storypage.js";
 import { renderExplore, provenIds } from "./explore.js";
+import { renderTopics, renderTopic } from "./topicpage.js";
 import { annotate, surprisePool } from "./discover.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -75,6 +77,9 @@ function parseHash() {
   const st = path.match(/^\/story\/([\w-]+)/);
   if (st) return { name: "story", slug: st[1], params };
   if (/^\/explore\/?$/.test(path)) return { name: "explore", params };
+  if (/^\/topics\/?$/.test(path)) return { name: "topics", params };
+  const tp = path.match(/^\/topic\/([\w-]+)/);
+  if (tp) return { name: "topic", id: tp[1], params };
   const m = path.match(/^\/d\/([\w-]+)/);
   return m ? { name: "dataset", id: m[1], params } : { name: "home", params };
 }
@@ -96,6 +101,11 @@ function render() {
     renderStory(view, r.slug, { signal: ctl.signal }).then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
   } else if (r.name === "dataset") renderDataset(r);
   else if (r.name === "explore") renderExploreRoute(r);
+  else if (r.name === "topics" || r.name === "topic") {
+    homeMounted = false; homeCtl?.abort(); routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
+    const all = state.datasets.concat(state.deprecated || []);
+    if (r.name === "topics") renderTopics(view, all, { status: exploreStatus() }); else renderTopic(view, r.id, all, { status: exploreStatus() });
+  }
   else if (r.params.has("all")) location.replace("#/explore"); // old "Browse all" links
   else renderHome(r);
 }
@@ -138,6 +148,7 @@ function renderHome(r) {
         <div class="filters">
           <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
           <a class="btn" href="#/explore" id="browse-all">Explore all datasets</a>
+          <a class="btn" href="#/topics" id="browse-topics">Browse by topic</a>
           <label for="agency" class="agency-label">Agency</label>
           <select id="agency"><option value="">All agencies</option></select>
         </div>
@@ -176,6 +187,8 @@ function renderHome(r) {
 function refreshHome() {
   const r = parseHash();
   if (r.name === "explore" && $("#explore")) return renderExploreRoute(r);
+  // Topic pages re-render once the catalogue arrives (not on every progress page).
+  if ((r.name === "topics" || r.name === "topic") && !state.loading) return render();
   if (r.name !== "home" || !$("#results")) return;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
@@ -375,10 +388,60 @@ function showRows(r, data, { partial }) {
 
   if (!records.length) return partial ? undefined : cantChart(r.id, "This dataset has no rows.");
   const auto = inferSpec(records, fields);
+  // Record tables (one row per thing, no measure; or a "measure" that is only coordinates or a
+  // postal code): chart what can be counted from the rows instead of giving up.
+  if (!wide && (!auto || NOT_A_MEASURE.test(auto.y))) {
+    const plan = recordPlan(data.records, data.fields);
+    if (plan) return showRecords(r, data, plan, { partial });
+  }
   if (!auto) return partial ? undefined : cantChart(r.id, "We can’t chart this dataset: it has no numeric column to plot.", fields, records);
   const prof = profileColumns(records, fields);
   drawFor(r, records, fields, prof, auto, data, wide);
   if (partial && !$("#loading-more")) $("#note").insertAdjacentHTML("beforebegin", `<p class="loading-more" id="loading-more" role="status"><span class="spinner" aria-hidden="true"></span> Loading more rows…</p>`);
+}
+
+const NOT_A_MEASURE = /(^|_)(lat|latitude|lon|lng|long|longitude|postal\w*|post_?code|zip|x_?coord\w*|y_?coord\w*)$/i;
+// "Count all" for record tables between CONFIG.maxRows and this many rows (≤ 20 requests).
+const COUNT_ALL_MAX = 50000;
+let recAll = null; // { id, ctl, loaded, total } while counting all rows
+function showRecords(r, data, plan, { partial }) {
+  const draw = () => {
+    if (!$("#chart")) return;
+    chartCleanup?.();
+    chartCleanup = renderRecords({ controls: $("#controls"), chart: $("#chart"), note: $("#note"), table: $("#table"), state: $("#chart-state") }, {
+      records: data.records, fields: data.fields, data, plan, params: parseHash().params,
+      setParam: (k, v) => { const q = parseHash().params; v ? q.set(k, v) : q.delete(k); setParams(q); draw(); },
+      onExport: ({ heads, rows, title }) => wireExport(r.id, { heads, rawRows: rows, records: data.records, fields: data.fields, yLabel: title }),
+      loadAll: !partial && data.truncated && data.total <= COUNT_ALL_MAX && !recAll ? () => countAll(r, data) : null,
+      loadingAll: recAll?.id === r.id ? { loaded: recAll.loaded, total: recAll.total } : null,
+      cancelAll: () => { recAll?.ctl.abort(); recAll = null; draw(); },
+    });
+  };
+  draw();
+}
+async function countAll(r, data) {
+  const ctl = new AbortController();
+  routeCtl?.signal.addEventListener("abort", () => ctl.abort());
+  recAll = { id: r.id, ctl, loaded: data.records.length, total: data.total };
+  const plan0 = recordPlan(data.records, data.fields);
+  showRecords(r, data, plan0, { partial: true });
+  try {
+    const all = await loadRows(r.id, { signal: ctl.signal, max: COUNT_ALL_MAX, onProgress: ({ loaded }) => {
+      if (!recAll || recAll.ctl !== ctl) return;
+      recAll.loaded = loaded;
+      const s = document.querySelector(".rec-loading");
+      if (s) s.firstChild.nextSibling.textContent = ` Counting all records · ${loaded.toLocaleString("en-SG")} of ${data.total.toLocaleString("en-SG")}… `;
+    } });
+    if (recAll?.ctl !== ctl) return;
+    recAll = null;
+    renderResearch(r.id, all);
+    showRecords(r, all, recordPlan(all.records, all.fields) || plan0, { partial: false });
+  } catch (e) {
+    if (recAll?.ctl === ctl) recAll = null;
+    if (e.name === "AbortError") return;
+    showRecords(r, data, plan0, { partial: false });
+    $("#note")?.insertAdjacentHTML("beforeend", ` <span class="err">Couldn’t load every record (${esc(e.message)}).</span>`);
+  }
 }
 
 /** Clear "can't chart" state with a way out, plus a sample of the rows when there are any. */

@@ -216,18 +216,19 @@ const dedupe = (list) => [...new Map(list.map((d) => [d.id, d])).values()];
 const inflight = new Map(); // id -> promise of an un-cancellable (prefetch) load
 export async function loadRows(id, opts = {}) {
   // A prefetch for this dataset is already running: wait for it instead of fetching twice.
-  if (inflight.has(id)) {
+  if (inflight.has(id) && !opts.max) {
     const v = await inflight.get(id).catch(() => null);
     if (v) return v;
   }
   return loadRowsNow(id, opts);
 }
-async function loadRowsNow(id, { signal, onProgress, onPartial, low = false } = {}) {
-  const key = "rows:" + id;
+async function loadRowsNow(id, { signal, onProgress, onPartial, low = false, max = CONFIG.maxRows } = {}) {
+  // max > CONFIG.maxRows: "count all" for record tables; cached under its own key, never pre-baked.
+  const key = max === CONFIG.maxRows ? "rows:" + id : `rows:${id}:${max}`;
   const cached = cacheGet(key, { kind: "session", ttl: CONFIG.rowsTtlMs });
   if (cached) return cached;
 
-  try {
+  if (max === CONFIG.maxRows) try {
     const res = await fetch(CONFIG.prebakedUrl(id), { signal });
     if (res.ok) {
       const v = await res.json();
@@ -250,7 +251,7 @@ async function loadRowsNow(id, { signal, onProgress, onPartial, low = false } = 
     first = parseRows(await getJSON(url(0), { signal, low }));
   }
   const total = first.total;
-  const want = Math.min(total, CONFIG.maxRows);
+  const want = Math.min(total, max);
   const records = first.records.slice();
   const windowOf = (n) => (total > n ? (sorted ? "latest" : "first") : "all");
   onProgress?.({ loaded: records.length, total });

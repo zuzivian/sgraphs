@@ -127,3 +127,82 @@ export function lfprTable({ from = 1991, to = 2025, overallAge = "15 & Over", sk
   }
   return { records, fields: ["_id", "year", "sex", "age", "lfpr"] };
 }
+
+/**
+ * Household income from work by decile, annual, wide: a section header row per CPF basis, then
+ * its ten deciles ("1st" .. "10th", or percentile ranges). Gini: a few series, one OECD-scale.
+ */
+export function incomeTables({ from = 2000, to = 2025, skipYears = [], decileLabel = (d) => `${d}${d === 1 ? "st" : d === 2 ? "nd" : d === 3 ? "rd" : "th"}`, giniScale = 1, giniFrom = 1998 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) if (!skipYears.includes(y)) years.push(y);
+  const f = ["_id", "DataSeries", ...years.map(String)];
+  const records = []; let id = 1;
+  for (const [sec, k] of [["Including Employer CPF Contributions", 1], ["Excluding Employer CPF Contributions", 0.88]]) {
+    records.push({ _id: id++, DataSeries: sec, ...Object.fromEntries(years.map((y) => [String(y), "na"])) });
+    for (let d = 1; d <= 10; d++) {
+      const base = [1500, 3000, 4300, 5500, 6900, 8400, 10300, 12800, 16800, 30000][d - 1];
+      const g = 1.03 + d * 0.0012;
+      records.push({ _id: id++, DataSeries: decileLabel(d), ...Object.fromEntries(years.map((y) => [String(y), String(Math.round(base * k * g ** (y - from) * (y === 2020 ? 0.97 : 1)))])) });
+    }
+  }
+  const gy = []; for (let y = to; y >= giniFrom; y--) gy.push(y);
+  const gf = ["_id", "DataSeries", ...gy.map(String)];
+  const peak = 2007;
+  const g = (y, off) => ((0.47 - Math.abs(y - peak) * 0.0035 + off) * giniScale).toFixed(3);
+  const gini = { fields: gf, records: [
+    { _id: 1, DataSeries: "Based On Household Income From Work Per Household Member Including Employer CPF Contributions", ...Object.fromEntries(gy.map((y) => [String(y), g(y, 0)])) },
+    { _id: 2, DataSeries: "After Accounting For Government Transfers And Taxes Per Household Member", ...Object.fromEntries(gy.map((y) => [String(y), g(y, -0.04)])) },
+    { _id: 3, DataSeries: "Based On Modified OECD Equivalence Scale", ...Object.fromEntries(gy.map((y) => [String(y), g(y, -0.02)])) },
+  ] };
+  return { income: { records, fields: f }, gini };
+}
+
+/** Merchandise exports/imports by market, annual, wide (Thousand Dollars), region rows then countries. */
+export function tradeTables({ from = 1976, to = 2025 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) years.push(y);
+  const markets = [
+    ["Total All Markets", null], ["America", "r"], ["United States", 1.0], ["Canada", 0.08], ["Brazil", 0.06], ["Mexico", 0.05],
+    ["Asia", "r"], ["China", 0.2], ["Malaysia", 1.1], ["Indonesia", 0.6], ["Hong Kong", 0.7], ["Japan", 0.9], ["Korea, Republic Of", 0.4], ["Taiwan", 0.5], ["Thailand", 0.45], ["India", 0.3], ["Vietnam", 0.08], ["Philippines", 0.25],
+    ["Europe", "r"], ["Germany", 0.35], ["France", 0.25], ["United Kingdom", 0.4], ["Netherlands", 0.3], ["Switzerland", 0.2],
+    ["Oceania", "r"], ["Australia", 0.45], ["New Zealand", 0.06], ["Africa", "r"], ["South Africa", 0.05], ["Others", 0.1],
+  ];
+  const grow = (name, y) => { const t = y - from; const g = name === "China" ? 1.13 : name === "Vietnam" ? 1.12 : name === "Japan" ? 1.03 : 1.07; return g ** t; };
+  const mk = (side) => {
+    const recs = []; let id = 1;
+    for (const [name, w] of markets) {
+      const row = { _id: id++, DataSeries: name };
+      for (const y of years) {
+        let v;
+        if (w === null) v = markets.filter(([, x]) => typeof x === "number").reduce((a, [n, x]) => a + x * grow(n, y), 0);
+        else if (w === "r") { const i = markets.findIndex(([n]) => n === name); let j = i + 1, s = 0; while (j < markets.length && markets[j][1] !== "r" && markets[j][0] !== "Others") { s += markets[j][1] * grow(markets[j][0], y); j++; } v = s; }
+        else v = w * grow(name, y) * (side === "imp" ? (name === "United States" ? 1.3 : name === "Malaysia" ? 0.85 : 1.05) : 1);
+        row[String(y)] = String(Math.round(v * 1e6)); // thousand dollars
+      }
+      recs.push(row);
+    }
+    return { records: recs, fields: ["_id", "DataSeries", ...years.map(String)] };
+  };
+  return { exports: mk("exp"), imports: mk("imp") };
+}
+/** GDP at current prices by industry, annual, wide (Million Dollars). */
+export function industryTable({ from = 1960, to = 2025 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) years.push(y);
+  const rows = [
+    ["Gross Domestic Product At Current Market Prices", null], ["Goods Producing Industries", "agg"], ["Manufacturing", [300, 1.085]], ["Construction", [100, 1.07]], ["Utilities", [30, 1.07]], ["Other Goods Industries", [40, 1.02]],
+    ["Services Producing Industries", "agg"], ["Wholesale & Retail Trade", [500, 1.07]], ["Transportation & Storage", [200, 1.08]], ["Accommodation & Food Services", [80, 1.07]], ["Information & Communications", [30, 1.11]],
+    ["Finance & Insurance", [60, 1.11]], ["Real Estate", [90, 1.08]], ["Professional Services", [40, 1.1]], ["Administrative & Support Services", [30, 1.1]], ["Other Services Industries", [150, 1.06]],
+    ["Ownership Of Dwellings", [80, 1.07]], ["Gross Value Added At Basic Prices", null], ["Add: Taxes On Products", [60, 1.07]],
+  ];
+  const v = (spec, y) => spec[0] * spec[1] ** (y - from) * (y === 2009 && spec[0] === 300 ? 0.85 : 1);
+  const recs = rows.map(([name, spec], i) => {
+    const r = { _id: i + 1, DataSeries: name };
+    for (const y of years) {
+      let x;
+      if (Array.isArray(spec)) x = v(spec, y);
+      else if (spec === "agg") { const goods = name.startsWith("Goods"); x = rows.filter(([n, sp]) => Array.isArray(sp) && n !== "Add: Taxes On Products" && n !== "Ownership Of Dwellings" && /Manufactur|Construction|Utilities|Other Goods/.test(n) === goods).reduce((a, [, sp]) => a + v(sp, y), 0); }
+      else x = rows.filter(([n, sp]) => Array.isArray(sp) && (name.startsWith("Gross Domestic") || n !== "Add: Taxes On Products")).reduce((a, [, sp]) => a + v(sp, y), 0);
+      r[String(y)] = x.toFixed(1);
+    }
+    return r;
+  });
+  return { records: recs, fields: ["_id", "DataSeries", ...years.map(String)] };
+}

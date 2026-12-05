@@ -9,13 +9,13 @@ let cache = { src: null, list: [], index: [] };
 let sparks = null, sparkLoad = null;
 
 /** Sparklines precomputed by the build (dist/sparks.json); absent => typed placeholders. */
-function loadSparks() {
+export function loadSparks() {
   sparkLoad ??= fetch("./sparks.json").then((r) => (r.ok ? r.json() : null)).then((j) => { sparks = j?.sparks || {}; return sparks; }).catch(() => (sparks = {}));
   return sparkLoad;
 }
 export const provenIds = () => Object.keys(sparks || {});
 
-function annotated(datasets) {
+export function annotated(datasets) {
   if (cache.src !== datasets) cache = { src: datasets, list: annotate(datasets), index: null };
   return cache.list;
 }
@@ -167,7 +167,7 @@ export function renderExplore(view, all, params, { status = "", go } = {}) {
 }
 const qs = (f) => { const s = toParams(f).toString(); return s ? `?${s}` : ""; };
 
-function sparkSvg(id, d) {
+export function sparkSvg(id, d) {
   const s = sparks?.[id];
   if (s?.points?.length > 1) {
     const ys = s.points, lo = Math.min(...ys), hi = Math.max(...ys);
@@ -180,7 +180,7 @@ function sparkSvg(id, d) {
     ? `<svg viewBox="0 0 120 32"><path d="M2 26 H118 M2 26 V4" /><text x="60" y="20" text-anchor="middle">time series</text></svg>`
     : `<svg viewBox="0 0 120 32"><path d="M2 6 H118 M2 16 H118 M2 26 H118 M40 2 V30 M80 2 V30" /></svg>`}</span>`;
 }
-function card(d) {
+export function card(d) {
   const span = d.span ? `${d.span[0]}${d.span[1] !== d.span[0] ? `–${d.span[1]}` : ""}` : "";
   return `<li><a class="card ex-card" href="#/d/${esc(d.id)}">
     ${sparkSvg(d.id, d)}

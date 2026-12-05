@@ -78,3 +78,52 @@ export function mapTownRegions(townKeys, uraAreas = null) {
   }
   return { map, log };
 }
+
+/** Douglas–Peucker simplification of one ring of [lon, lat] points. Pure. */
+export function simplifyRing(pts, eps) {
+  if (pts.length < 4) return pts;
+  // A closed ring starts and ends at the same point, so the chord is zero-length: split it at the
+  // point farthest from the start and simplify the two halves.
+  const [sx, sy] = pts[0], [ex, ey] = pts[pts.length - 1];
+  if (sx === ex && sy === ey) {
+    let k = 1, best = -1;
+    for (let i = 1; i < pts.length - 1; i++) { const d = (pts[i][0] - sx) ** 2 + (pts[i][1] - sy) ** 2; if (d > best) { best = d; k = i; } }
+    return [...simplifyOpen(pts.slice(0, k + 1), eps), ...simplifyOpen(pts.slice(k), eps).slice(1)];
+  }
+  return simplifyOpen(pts, eps);
+}
+function simplifyOpen(pts, eps) {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-12;
+    let worst = -1, wd = 0;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / L; if (d > wd) { wd = d; worst = i; } }
+    if (wd > eps) { keep[worst] = 1; stack.push([a, worst], [worst, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+/**
+ * A small outline of Singapore for record-table maps: every planning area's outer rings,
+ * simplified (eps in degrees, ~90 m by default) and rounded to 4 decimals. Pure.
+ */
+export function outlineFromGeoJson(geo, { eps = 0.0008 } = {}) {
+  const areas = [];
+  let notDegrees = 0;
+  // Polygons from any geometry: Polygon, MultiPolygon, or a GeometryCollection of them (KML exports).
+  const polysOf = (g) => !g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : g.type === "GeometryCollection" ? (g.geometries || []).flatMap(polysOf) : [];
+  for (const f of geo?.features || []) {
+    const polys = polysOf(f.geometry);
+    const rings = [];
+    for (const poly of polys) {
+      const outer = (poly?.[0] || []).map((c) => [Number(c[0]), Number(c[1])]);
+      if (outer.some(([x, y]) => !(Math.abs(x) <= 180 && Math.abs(y) <= 90))) { notDegrees++; continue; } // e.g. SVY21 metres
+      const s = simplifyRing(outer, eps).map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]);
+      if (s.length >= 4) rings.push(s);
+    }
+    if (rings.length) areas.push({ name: f.properties?.PLN_AREA_N || "", rings });
+  }
+  return { areas, ...(notDegrees ? { skipped: `${notDegrees} rings not in longitude/latitude` } : {}) };
+}

@@ -7,6 +7,7 @@
 //   SKIP_SMOKE=1              skip the smoke-fetch step
 //   SKIP_FEATURED=1           skip precomputing dist/featured.json (cards then load lazily at runtime)
 //   SKIP_STORIES=1            skip pre-building dist/stories/*.json
+//   SKIP_RECORDS=1            skip the record-table step (map outline, bankruptcy shape log, aggregation probe)
 //   SPARKS_N=300              how many Explore cards get a sparkline (0 = none; 1 request each)
 //   SPARKS_CACHE_URL=…        previous sparks.json to reuse unchanged datasets from (default: the
 //                             live site); SPARKS_CACHE_URL=none fetches every sparkline again
@@ -18,13 +19,14 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure, buildTrade, buildIndustry } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
 import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
 import { sparkFrom, fromCache } from "../src/sparks.js";
-import { REGIONS, areasFromGeoJson, mapTownRegions } from "../src/regions.js";
+import { REGIONS, areasFromGeoJson, mapTownRegions, outlineFromGeoJson } from "../src/regions.js";
+import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
 
@@ -184,20 +186,22 @@ async function buildSparks() {
     } catch (e) { console.log(`sparklines cache: ${cacheUrl} unreachable (${e.message}); fetching all`); }
   }
   const sparks = {}, skips = {}, failed = [], skipped = [];
-  let reused = 0;
+  let reused = 0, retried = 0;
+  const counted = [];
   for (const [k, d] of targets.entries()) {
     const hit = fromCache(prev, d);
     if (hit) {
       reused++;
       if (hit.spark) sparks[d.id] = hit.spark;
-      else { skips[d.id] = { updated: d.updated, skip: hit.skip }; skipped.push(`${d.id} (${hit.skip}, cached)`); }
+      else { skips[d.id] = { updated: d.updated, skip: hit.skip, v2: true }; skipped.push(`${d.id} (${hit.skip}, cached)`); }
       continue;
     }
     try {
       const json = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(d.id)}&limit=1000&sort=${encodeURIComponent("_id desc")}`, { only429: true });
       const s = sparkFrom(parseRows(json));
-      if (s.skip) { skipped.push(`${d.id} (${s.skip})`); if (d.updated) skips[d.id] = { updated: d.updated, skip: s.skip }; }
-      else sparks[d.id] = d.updated ? { ...s, updated: d.updated } : s;
+      if (s.skip) { skipped.push(`${d.id} (${s.skip})`); if (d.updated) skips[d.id] = { updated: d.updated, skip: s.skip, v2: true }; }
+      else { sparks[d.id] = d.updated ? { ...s, updated: d.updated } : s; if (s.counted) counted.push(d.id); }
+      if (prev?.skips?.[d.id]?.updated === d.updated) retried++;
     } catch (e) { failed.push(`${d.id} (${e.message.slice(0, 80)})`); }
     if ((k + 1) % 50 === 0) console.log(`sparklines ${k + 1}/${targets.length} (${Math.round((Date.now() - t0) / 1000)} s)`);
   }
@@ -205,6 +209,7 @@ async function buildSparks() {
   writeFileSync(new URL("sparks.json", out), body);
   const okList = targets.filter((d) => sparks[d.id]);
   console.log(`sparklines: attempted=${targets.length} (of N=${SPARKS_N}) ok=${okList.length} failed=${failed.length} skipped=${skipped.length} reused-from-cache=${reused} fetched=${targets.length - reused} time=${Math.round((Date.now() - t0) / 1000)} s`);
+  console.log(`  record tables: ${counted.length} sparklines counted from rows; ${retried} datasets re-fetched because their cached skip predates record counting`);
   console.log(`  per topic (ok/attempted): ${facetCounts(targets, "topic").map(([t, n]) => `${topicLabel(t)} ${okList.filter((d) => d.topic === t).length}/${n}`).join(", ")}`);
   console.log(`  top agencies: ${facetCounts(targets, "agency").slice(0, 6).map(([a, n]) => `${a} ${n}`).join(", ")}`);
   console.log(`  sparks.json: ${body.length} bytes, gzip ${gzipSync(Buffer.from(body)).length}`);
@@ -227,18 +232,30 @@ const formatQ = (t) => formatPeriod(t, "quarter");
  * URA Master Plan 2019 planning area -> region, from the catalogue's planning-area boundary
  * dataset (GeoJSON, fetched via poll-download: ~2 requests). null if it can't be found or read.
  */
+let uraGeoP = null; // { pick, geo } | { pick, error } | null; downloaded once per build
+function uraGeo() {
+  return (uraGeoP ??= (async () => {
+    const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const cands = datasets.filter((d) => !d.deprecated && /master plan 2019 planning area boundary/.test(t(d)));
+    const pick = cands.find((d) => /no sea/.test(t(d))) || cands[0];
+    if (!pick) return null;
+    try {
+      const poll = await get(`https://api-open.data.gov.sg/v1/public/api/datasets/${encodeURIComponent(pick.id)}/poll-download`, { only429: true });
+      const url = poll?.data?.url;
+      if (!url) throw new Error("no download url");
+      const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { pick, geo: await res.json() };
+    } catch (e) { return { pick, error: e }; }
+  })());
+}
 async function uraPlanningAreas(log) {
-  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const cands = datasets.filter((d) => !d.deprecated && /master plan 2019 planning area boundary/.test(t(d)));
-  const pick = cands.find((d) => /no sea/.test(t(d))) || cands[0];
-  if (!pick) { log(`regions: no "Master Plan 2019 Planning Area Boundary" dataset in the catalogue; using the committed table`); return null; }
+  const u = await uraGeo();
+  if (!u) { log(`regions: no "Master Plan 2019 Planning Area Boundary" dataset in the catalogue; using the committed table`); return null; }
+  const pick = u.pick;
   try {
-    const poll = await get(`https://api-open.data.gov.sg/v1/public/api/datasets/${encodeURIComponent(pick.id)}/poll-download`, { only429: true });
-    const url = poll?.data?.url;
-    if (!url) throw new Error("no download url");
-    const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const areas = areasFromGeoJson(await res.json());
+    if (u.error) throw u.error;
+    const areas = areasFromGeoJson(u.geo);
     log(`regions: ${pick.id} "${pick.name}" -> ${areas.size} planning areas`);
     return areas.size ? areas : null;
   } catch (e) { log(`regions: ${pick.id} "${pick.name}" unreadable (${e.message}); using the committed table`); return null; }
@@ -403,6 +420,93 @@ if (!process.env.SKIP_STORIES) {
       log(`overall rate rows found: women=${story.stats.overallFound.women} men=${story.stats.overallFound.men}; all series: ${story.stats.seriesNames.join(" | ")}`);
       return story;
     },
+    "household-income": async (log) => {
+      // Decile tables: inflation-adjusted levels first, then nominal; household before per-member;
+      // including employer CPF first. Change/growth tables are not levels and are only logged.
+      // Cost: one table fetch per candidate tried (usually 1) + 1 for the Gini.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const all = datasets.filter((d) => !d.deprecated && /household/.test(t(d)) && /income/.test(t(d)) && /decile/.test(t(d)));
+      const isChange = (d) => /\b(change|growth|increase|per cent|percentage)\b/.test(t(d));
+      // Income tables only (an expenditure survey also has "income decile" columns), longest span first.
+      const isExpenditure = (d) => /expenditure|spending|consumption/.test(t(d));
+      const span = (d) => { const m = t(d).match(/(19|20)\d{2}\s+(19|20)\d{2}/); if (!m) return 0; const [a, b] = m[0].split(/\s+/).map(Number); return b - a; };
+      const rank = (d) => { const m = incomeMeasure(d.name); return (isExpenditure(d) ? 100 : 0) + (/income/.test(t(d)) && /by deciles?/.test(t(d)) ? 0 : 20) + (m.real ? 0 : 4) + (m.perMember ? 2 : 0) + (m.cpf === "excluding" ? 1 : 0); };
+      const levels = all.filter((d) => !isChange(d)).sort((a, b) => rank(a) - rank(b) || span(b) - span(a) || a.name.length - b.name.length);
+      const changes = all.filter(isChange);
+      log(`decile tables: ${all.length} (${levels.length} levels, ${changes.length} change/growth)`);
+      for (const d of levels) log(`  level  ${d.id} "${d.name}" real=${incomeMeasure(d.name).real} rank=${rank(d)} span=${span(d)}`);
+      for (const d of changes) log(`  change ${d.id} "${d.name}" (not used: not a level)`);
+      if (!levels.length) throw new Error("no household income by decile level table in the catalogue snapshot");
+      const ginis = datasets.filter((d) => !d.deprecated && /gini/.test(t(d))).sort((a, b) => (/resident employed households/.test(t(b)) - /resident employed households/.test(t(a))) || a.name.length - b.name.length);
+      log(`gini tables: ${ginis.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      let gini = null;
+      for (const d of ginis.slice(0, 2)) {
+        try { const rows = await fetchAllRows(d.id); gini = { rows, title: d.name, src: d }; log(`gini source: ${d.id} "${d.name}" fields=[${rows.fields.join(",")}] first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 500)}`); break; }
+        catch (e) { log(`gini ${d.id} unreadable: ${e.message}`); }
+      }
+      let last = null;
+      for (const d of levels.slice(0, 4)) {
+        const rows = await fetchAllRows(d.id);
+        log(`trying ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} fields=[${rows.fields.join(",")}]`);
+        log(`  first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 700)}`);
+        try {
+          const story = buildIncome({ rows, title: d.name }, gini);
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }, ...(gini && story.stats.gini ? [{ id: gini.src.id, name: gini.src.name, agency: gini.src.agency, role: "Gini coefficient" }] : [])];
+          story.facts.realChangeTables = changes.filter((x) => incomeMeasure(x.name).real).length;
+          log(`income source: ${d.id} "${d.name}"`);
+          log(`layout: ${story.stats.layout}; measure: ${JSON.stringify(story.facts.measure)}; section used: "${story.stats.section}"`);
+          log(`sections: ${story.stats.sections.join(" | ")}; other rows: ${story.stats.others.join(" | ") || "none"}`);
+          log(story.stats.gini ? `gini series used: ${story.stats.gini.chosen.join(" | ")}; not drawn: ${story.stats.gini.dropped.join(" | ") || "none"}; years before the income table: ${story.stats.gini.yearsBefore}${story.facts.gini.scaled ? "; published as 0-100, divided by 100" : ""}` : "gini: none (story has one panel)");
+          log(`missing years: ${story.facts.missingYears.join(", ") || "none"}`);
+          return story;
+        } catch (e) {
+          last = e;
+          log(`tried ${d.id} "${d.name}": ${e.message}`);
+        }
+      }
+      throw last;
+    },
+    "trade-partners": async (log) => {
+      // Cost: 2 table fetches (annual tables are small) + 2 metadata requests for units.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&/]+/g, " ").trim();
+      const pick = (side) => {
+        const c = datasets.filter((d) => !d.deprecated && new RegExp(`merchandise ${side}`).test(t(d)) && /(region|market|countr)/.test(t(d)) && !/domestic|re.?export|non.?oil|oil|percent|change|by commodity|by section/.test(t(d)));
+        log(`${side} candidates: ${c.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+        return c.sort((a, b) => (/annual/.test(t(b)) - /annual/.test(t(a))) || a.name.length - b.name.length)[0];
+      };
+      const e = pick("exports"), i = pick("imports");
+      if (!e || !i) throw new Error("no merchandise exports/imports by market tables in the catalogue snapshot");
+      const metaUnit = async (id) => { try { return unitFromMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(id)}/metadata`)); } catch (err) { log(`metadata ${id} FAILED: ${err.message}`); return ""; } };
+      const meta = { exports: await metaUnit(e.id), imports: await metaUnit(i.id) };
+      const er = await fetchAllRows(e.id), ir = await fetchAllRows(i.id);
+      for (const [d, r] of [[e, er], [i, ir]]) { log(`source ${d.id} "${d.name}": rows ${r.records.length}/${r.total} fields=[${r.fields.slice(0, 8).join(",")}${r.fields.length > 8 ? `,… ${r.fields.length} in all` : ""}]`); log(`  first rows: ${JSON.stringify(r.records.slice(0, 2)).slice(0, 400)}`); }
+      log(`units from metadata: exports="${meta.exports}" imports="${meta.imports}"`);
+      const story = buildTrade({ rows: er, title: e.name }, { rows: ir, title: i.name }, { meta });
+      story.sources = [e, i].map((d) => ({ id: d.id, name: d.name, agency: d.agency }));
+      log(`grains: ${JSON.stringify(story.stats.grains)} scales: ${JSON.stringify(story.stats.scales)}${story.facts.unitInferred ? " (inferred from the size of the total)" : ""}; unit ${story.x.unit}`);
+      log(`partners drawn: ${story.entities.map((x) => `${x.label}[${x.group || "-"}]`).join(", ")}`);
+      log(`dropped (beyond top 40): ${story.stats.dropped.length}; in exports but not imports: ${story.stats.unmatched.join(" | ") || "none"}`);
+      log(`rows: ${story.stats.classes.join(" | ")}`);
+      return story;
+    },
+    industries: async (log) => {
+      // Cost: 1 table fetch + 1 metadata request.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const c = datasets.filter((d) => !d.deprecated && /gross domestic product|\bgdp\b/.test(t(d)) && /industry/.test(t(d)) && /current/.test(t(d)) && !/percent|change|growth|chained|contribution|per capita|deflator/.test(t(d)));
+      log(`candidates: ${c.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      const d = c.sort((a, b) => (/annual/.test(t(b)) - /annual/.test(t(a))) || a.name.length - b.name.length)[0];
+      if (!d) throw new Error("no GDP at current prices by industry table in the catalogue snapshot");
+      let meta = "";
+      try { meta = unitFromMeta(await get(`${UPSTREAM.catalogBase}/datasets/${encodeURIComponent(d.id)}/metadata`)); } catch (err) { log(`metadata ${d.id} FAILED: ${err.message}`); }
+      const rows = await fetchAllRows(d.id);
+      log(`source ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} unit(meta)="${meta}"`);
+      log(`  first rows: ${JSON.stringify(rows.records.slice(0, 2)).slice(0, 400)}`);
+      const story = buildIndustry({ rows, title: d.name }, { meta });
+      story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+      log(`grain ${story.stats.grain}; GDP row "${story.stats.gdpRow}"; leaf sum / GDP in ${story.facts.to}: ${story.stats.nestRatio?.toFixed(3)}${story.facts.unitInferred ? "; unit inferred from the size of GDP" : ""}`);
+      log(`rows: ${story.stats.classes.join(" | ")}`);
+      return story;
+    },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });
   for (const [slug, make] of Object.entries(builders)) {
@@ -419,5 +523,55 @@ if (!process.env.SKIP_STORIES) {
       for (const l of lines) console.log(`     ${l}`);
       console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
     }
+  }
+}
+
+// ---------- 6. record tables: outline for maps, the bankruptcy table's real shape, aggregation probe ----------
+// Cost: the outline reuses the URA download above (0 requests if the stories ran, else 2);
+// shape 1 request; probe 2 requests.
+if (!process.env.SKIP_RECORDS && datasets.length) {
+  console.log("\n--- record tables ---");
+  const u = await uraGeo();
+  if (u?.geo) {
+    const feats = u.geo.features || [];
+    const types = {}; for (const f of feats) types[f.geometry?.type || "none"] = (types[f.geometry?.type || "none"] || 0) + 1;
+    console.log(`outline source: ${feats.length} features, geometry types ${JSON.stringify(types)}, first coordinates ${JSON.stringify(feats[0]?.geometry?.coordinates ?? feats[0]?.geometry?.geometries?.[0]?.coordinates ?? null).slice(0, 160)}`);
+    const o = outlineFromGeoJson(u.geo);
+    const body = JSON.stringify({ source: u.pick.id, ...o });
+    if (o.areas.length) writeFileSync(new URL("sg-outline.json", out), body);
+    else console.log(`outline: 0 areas${o.skipped ? ` (${o.skipped})` : ""}; not written, maps draw on a plain frame`);
+    console.log(`outline: ${u.pick.id} -> ${o.areas.length} areas, ${o.areas.reduce((a, x) => a + x.rings.reduce((b, r) => b + r.length, 0), 0)} points, ${body.length} bytes (gzip ${gzipSync(Buffer.from(body)).length})`);
+  } else console.log(`outline: not written (${u ? u.error?.message : "no planning-area dataset"}); maps draw on a plain frame`);
+  const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const bk = datasets.filter((d) => !d.deprecated && /bankruptcy/.test(t(d)));
+  console.log(`bankruptcy tables: ${bk.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+  // Nat's case is the record-level petitions table; the annual pivot tables are wide time series.
+  const BANKRUPTCY_ID = "d_c2bd8cbf79582869bda11f69cae6c059";
+  const target = bk.find((d) => d.id === BANKRUPTCY_ID) || bk.find((d) => /by bankruptcy number/.test(t(d))) || bk.find((d) => /petition|application/.test(t(d))) || bk[0];
+  if (target) {
+    try {
+      const page = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(target.id)}&limit=500&sort=${encodeURIComponent("_id desc")}`, { only429: true }));
+      const wide = detectWide(page.fields);
+      const roles = recordRoles(page.records, page.fields);
+      console.log(`shape ${target.id} "${target.name}": total=${page.total} fields=[${page.fields.join(",")}] wide=${Boolean(wide)} inferSpec=${JSON.stringify(wide ? inferSpec(wideToLong(page.records, wide), ["period", "series", "value"]) : inferSpec(page.records, page.fields))}`);
+      if (wide) console.log(`  wide time series (years as columns): charted as lines, not as a record table`);
+      // Values of name/ID-like columns are never logged; only the column roles.
+      console.log(`  roles: dates=${roles.dates.map((d) => `${d.id}(${d.grain},${d.ratio.toFixed(2)})`).join(",") || "none"} pairs=${JSON.stringify(roles.pairs)} cats=${roles.cats.map((c) => `${c.id}(${c.unique})`).join(",") || "none"} geo=${JSON.stringify(roles.geo)} postal=${roles.postal} text=${roles.text.map((x) => `${x.id}${x.private ? "(private)" : ""}`).join(",")}`);
+      console.log(`  views: ${recordViews(roles).map((v) => v.id).join(", ")}`);
+      for (const c of roles.cats) console.log(`  category ${c.id}: ${[...new Set(page.records.map((r) => String(r[c.id] ?? "")))].slice(0, 12).join(" | ")}`);
+      for (const d of roles.dates) console.log(`  date ${d.id} samples: ${page.records.slice(0, 3).map((r) => r[d.id]).join(" | ")}`);
+      // Aggregation probe: does the datastore do distinct / SQL for us? Logged only; not used at runtime.
+      const cat = roles.cats[0]?.id || page.fields[0];
+      try {
+        const j = await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(target.id)}&fields=${encodeURIComponent(cat)}&distinct=true&limit=50`, { only429: true });
+        const r = parseRows(j);
+        console.log(`  probe distinct=true on ${cat}: ok, ${r.records.length} rows returned, total=${r.total} (a real distinct would return about ${new Set(page.records.map((x) => x[cat])).size}+)`);
+      } catch (e) { console.log(`  probe distinct=true: not available (${e.message.slice(0, 120)})`); }
+      try {
+        const sql = `SELECT "${cat}", COUNT(*) FROM "${target.id}" GROUP BY "${cat}"`;
+        const j = await get(`${UPSTREAM.datastoreBase}/datastore_search_sql?sql=${encodeURIComponent(sql)}`, { only429: true });
+        console.log(`  probe datastore_search_sql: ok, ${JSON.stringify(j).slice(0, 200)}`);
+      } catch (e) { console.log(`  probe datastore_search_sql: not available (${e.message.slice(0, 120)})`); }
+    } catch (e) { console.log(`shape ${target.id}: FAILED ${e.message}`); }
   }
 }
