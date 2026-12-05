@@ -1110,7 +1110,7 @@ test("home: Story of the week chart is above the fold and large; hero takes litt
     await p.goto(BASE);
     await p.locator("#story-week .week-card svg").waitFor({ timeout: 15000 });
     const m = await p.evaluate(() => ({ hero: document.querySelector(".hero").getBoundingClientRect(), chart: document.querySelector("#story-week .week-thumb svg").getBoundingClientRect(), card: document.querySelector("#story-week .week-card").getBoundingClientRect() }));
-    assert.equal(await p.locator(".hero h1").textContent(), "Watch Singapore change.");
+    assert.equal(await p.locator(".hero h1").textContent(), "Singapore: by the numbers");
     assert.equal(await p.locator("#agency").count(), 0, "agency filter lives in Explore");
     assert.ok(m.chart.bottom <= h, `${w}: week chart fully on the first screen (bottom ${Math.round(m.chart.bottom)} of ${h})`);
     if (w >= 1000) {

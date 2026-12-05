@@ -134,11 +134,11 @@ function renderHome(r) {
   routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
-  document.title = "SGraphs · Watch Singapore change";
+  document.title = "SGraphs · Singapore: by the numbers";
   if (!homeMounted || !$("#q")) {
     view.innerHTML = `
       <section class="hero">
-        <h1>Watch Singapore <em>change</em>.</h1>
+        <h1>Singapore: <em>by the numbers</em></h1>
         <div class="hero-row">
           <form class="searchbar" role="search" onsubmit="return false">
             <label for="q" class="sr-only">Search datasets and agencies</label>
