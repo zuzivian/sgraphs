@@ -347,6 +347,12 @@ async function storyPage({ reducedMotion = "no-preference", width = 1280, only =
   return { p, ctx, errors, api: () => api };
 }
 const periodIdx = (p) => p.locator(".bubble-controls input[type=range]").inputValue().then(Number);
+/** Scroll the story shelf through the viewport so every lazily loaded thumbnail appears. */
+async function fillShelf(p) {
+  for (const li of await p.locator(".story-card").all()) await li.scrollIntoViewIfNeeded().catch(() => {});
+  await p.waitForFunction(() => [...document.querySelectorAll(".story-card")].every((li) => li.querySelector(".story-thumb svg")) && document.querySelector(".week-card svg"), null, { timeout: 15000 });
+  await p.evaluate(() => { window.scrollTo(0, 0); const r = document.querySelector(".story-row"); if (r) r.scrollLeft = 0; });
+}
 const storyShot = async (p, name) => { if (process.env.SCREENSHOTS) await p.screenshot({ path: `${process.env.SCREENSHOTS}/${name}.png`, fullPage: true }); };
 
 test("story: renders from static JSON, autoplays, pauses, narrative is computed", async () => {
@@ -587,7 +593,7 @@ test("story: shelf shows every story with data; missing story data degrades grac
   const { p, ctx, errors } = await storyPage();
   await p.goto(BASE);
   await p.locator(".story-card .thumb-dot, .story-card rect").first().waitFor({ timeout: 15000 });
-  await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+  await fillShelf(p);
   assert.equal(await p.locator(".story-card").count() + await p.locator(".week-card").count(), Object.keys(STORY).length, "every story once: in the row or the weekly slot");
   await p.locator('.story-card a').first().click();
   await p.waitForURL(/#\/story\//);
@@ -606,7 +612,7 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await p.goto(BASE);
     await p.clock.setFixedTime(new Date("2026-12-11T12:00:00Z")); // week 50: visitors-recovery
     await p.goto(BASE + "#/explore"); await p.goto(BASE);
-    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
+    await fillShelf(p);
     if (process.env.SCREENSHOTS) await p.locator("#stories").screenshot({ path: `${process.env.SCREENSHOTS}/prF-after-home-${width}.png` });
     await ctx.close();
   }
@@ -882,10 +888,15 @@ for (const [when, kind] of [["2026-12-04T12:00:00Z", "bubble"], ["2026-12-11T12:
     assert.ok((await card.textContent()).includes(sp.hook), "hook from the story's facts");
     assert.equal(await card.getAttribute("href"), `#/story/${story.slug}?at=${encodeURIComponent(sp.at)}`);
     assert.equal(await p.locator(`.story-card[data-slug="${story.slug}"]`).count(), 0, "not shown twice");
-    await p.waitForFunction((n) => document.querySelectorAll(".story-card svg, .week-card svg").length === n, Object.keys(STORY).length, { timeout: 15000 });
-    assert.equal(storyReqs.length, Object.keys(STORY).length, "one request per story, the weekly slot adds none");
+    await fillShelf(p);
+    assert.equal(new Set(storyReqs).size, storyReqs.length, "each story file fetched at most once (the weekly slot reuses it)");
+    assert.equal(storyReqs.length, Object.keys(STORY).length, "after scrolling, every story was fetched exactly once");
+    // Scrolling the shelf brings the featured dataset cards (lazy, row requests) into view; the
+    // story page itself must make none, so count from here.
+    await card.scrollIntoViewIfNeeded();
     await card.click();
     await p.waitForURL(new RegExp(`#/story/${story.slug}`));
+    const api0 = api();
     await p.locator("#story-spot:not([hidden])").waitFor({ timeout: 15000 });
     assert.ok((await p.locator("#story-spot").textContent()).includes(sp.hook));
     assert.equal(await p.locator(".period-out").textContent(), sp.at, "opens at the spotlight period");
@@ -894,7 +905,7 @@ for (const [when, kind] of [["2026-12-04T12:00:00Z", "bubble"], ["2026-12-11T12:
     const first = JSON.parse(STORY[story.slug]).periods[0];
     await p.getByRole("button", { name: `Play from ${first}` }).click();
     await p.waitForFunction((a) => document.querySelector(".period-out").textContent !== a, sp.at, { timeout: 8000 });
-    assert.equal(api(), 0);
+    assert.equal(api(), api0, "the story page makes no API calls");
     assert.deepEqual(errors, []);
     await ctx.close();
   });
@@ -1074,4 +1085,18 @@ test("Batch B screenshots (only with SCREENSHOTS)", { skip: !process.env.SCREENS
     await p.locator("#moves").screenshot({ path: `${process.env.SCREENSHOTS}/prI-after-moves-${width}.png` });
     await ctx.close();
   }
+});
+
+test("home story shelf loads thumbnails lazily: only cards near the viewport fetch their data", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 1280 });
+  const reqs = [];
+  p.on("request", (r) => { if (/\/stories\/[^/]+\.json/.test(r.url())) reqs.push(r.url()); });
+  await p.goto(BASE);
+  await p.locator("#story-week .week-card svg").waitFor({ timeout: 15000 });
+  await p.waitForTimeout(800);
+  assert.ok(reqs.length < Object.keys(STORY).length, `fetched ${reqs.length} of ${Object.keys(STORY).length} before scrolling`);
+  await fillShelf(p);
+  assert.equal(new Set(reqs).size, Object.keys(STORY).length);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });

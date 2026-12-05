@@ -13,14 +13,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const cache = new Map();
 
 /** Fetch a story's pre-built data; null if the build didn't produce it. */
-export async function loadStory(slug, { signal } = {}) {
+export function loadStory(slug, { signal } = {}) {
+  // Cache the promise, not the result, so callers racing for the same story share one request.
   if (cache.has(slug)) return cache.get(slug);
-  try {
-    const res = await fetch(`./stories/${encodeURIComponent(slug)}.json`, { signal });
-    const v = res.ok ? await res.json() : null;
-    cache.set(slug, v);
-    return v;
-  } catch (e) { if (e.name === "AbortError") throw e; return null; }
+  const p = fetch(`./stories/${encodeURIComponent(slug)}.json`, { signal })
+    .then((res) => (res.ok ? res.json() : null))
+    .catch((e) => { cache.delete(slug); if (e.name === "AbortError") throw e; return null; });
+  cache.set(slug, p);
+  return p;
 }
 
 /**
@@ -42,19 +42,36 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
           <span class="story-cta">Play the story <span aria-hidden="true">→</span></span>
         </a></li>`).join("")}</ul>
     </section>`;
-  const loads = [...root.querySelectorAll(".story-card")].map((li) => loadStory(li.dataset.slug, { signal }).then((d) => {
-    if (!d) { li.remove(); return [li.dataset.slug, null]; }
-    li.querySelector(".story-thumb").appendChild(thumb(d));
-    return [li.dataset.slug, d];
-  }).catch(() => [li.dataset.slug, null]));
-  // Pick the weekly story once every card has loaded, skipping any whose data isn't in the build.
-  Promise.all(loads).then((res) => {
-    if (signal?.aborted) return;
-    const have = new Map(res.filter(([, d]) => d));
-    const wk = storyOfWeek(now, STORIES, (s) => have.has(s.slug) && spotlightFor(s, have.get(s.slug)));
-    const card = wk && root.querySelector(`.story-card[data-slug="${wk.story.slug}"]`);
-    if (card) renderWeekly(root.querySelector("#story-week"), wk, have.get(wk.story.slug), card);
-  });
+  // Thumbnails load as their cards come near the viewport (each is one static JSON file), so the
+  // home page doesn't fetch every story up front. Cards whose data isn't in the build are removed.
+  const fill = (li) => loadStory(li.dataset.slug, { signal }).then((d) => {
+    if (signal?.aborted || !li.isConnected) return;
+    if (!d) return li.remove();
+    const box = li.querySelector(".story-thumb");
+    if (!box.firstChild) box.appendChild(thumb(d));
+  }).catch(() => {});
+  const cards = [...root.querySelectorAll(".story-card")];
+  if (typeof IntersectionObserver === "function") {
+    const io = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); fill(e.target); } }, { rootMargin: "150px 0px" });
+    cards.forEach((li) => io.observe(li));
+    signal?.addEventListener("abort", () => io.disconnect());
+  } else cards.forEach(fill);
+  // Story of the week: try the rotation in order until a story's data loads and has a spotlight
+  // (usually the first one), so the slot costs one request and never opens a missing story.
+  (async () => {
+    const order = [];
+    for (let k = 0; k < STORIES.length; k++) { const w = storyOfWeek(now, STORIES, (x) => !order.includes(x)); if (!w) break; order.push(w.story); }
+    for (const st of order) {
+      let d = null;
+      try { d = await loadStory(st.slug, { signal }); } catch { return; }
+      if (signal?.aborted) return;
+      if (!d || !spotlightFor(st, d)) continue;
+      const wk = storyOfWeek(now, STORIES, (x) => x === st);
+      const card = root.querySelector(`.story-card[data-slug="${st.slug}"]`);
+      if (card) renderWeekly(root.querySelector("#story-week"), wk, d, card);
+      return;
+    }
+  })();
 }
 function renderWeekly(box, { story: s, week }, d, card) {
   const sp = spotlightFor(s, d);

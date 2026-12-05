@@ -449,3 +449,9 @@ select:disabled, input:disabled { opacity: .55; }
 .move-what { font-size: 0.9rem; color: var(--ink-2); }
 .move-how { font-size: 0.82rem; color: var(--ink-3); }
 .moves-shelf .seg { flex: 0 0 auto; display: inline-flex; flex-direction: row; white-space: nowrap; }
+/* Phones: the story row swipes sideways instead of stacking twelve tall cards. */
+@media (max-width: 640px) {
+  .story-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 84%; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; padding-bottom: 8px; scrollbar-width: thin; }
+  .story-card { scroll-snap-align: start; }
+  .stories-shelf .shelf-head p::after { content: " · swipe for more"; }
+}
