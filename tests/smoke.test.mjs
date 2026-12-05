@@ -1120,3 +1120,16 @@ test("home: Story of the week chart is above the fold and large; hero takes litt
     await ctx.close();
   }
 });
+test("Story of the week bubbles carry the story's region colours, a few labels and a legend", async () => {
+  const { p, ctx, errors } = await storyPage();
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z")); // week 49: hdb-towns (bubble)
+  await p.goto(BASE);
+  await p.locator("#story-week .week-thumb svg circle").first().waitFor({ timeout: 15000 });
+  const fills = await p.locator("#story-week .week-thumb circle").evaluateAll((cs) => [...new Set(cs.map((c) => c.style.fill))]);
+  assert.ok(fills.length >= 3, `region colours: ${fills.join(", ")}`);
+  const names = await p.locator("#story-week .bubble-name").allTextContents();
+  assert.ok(names.length >= 3 && names.length <= 5, names.join(", "));
+  assert.deepEqual(await p.locator("#story-week .week-legend span").allTextContents(), ["Central", "East", "North", "North-East", "West"]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
