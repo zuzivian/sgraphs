@@ -1125,6 +1125,9 @@ test("Story of the week bubbles carry the story's region colours, a few labels a
   await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z")); // week 49: hdb-towns (bubble)
   await p.goto(BASE);
   await p.locator("#story-week .week-thumb svg circle").first().waitFor({ timeout: 15000 });
+  // The card autoplays into the spotlight period; labels appear once it settles there.
+  await p.locator("#story-week .bubble-name").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#story-week .thumb-label").textContent(), "2011 Q2", "settled on the spotlight period");
   const fills = await p.locator("#story-week .week-thumb circle").evaluateAll((cs) => [...new Set(cs.map((c) => c.style.fill))]);
   assert.ok(fills.length >= 3, `region colours: ${fills.join(", ")}`);
   const names = await p.locator("#story-week .bubble-name").allTextContents();
@@ -1145,6 +1148,69 @@ test("Story of the week bubbles carry the story's region colours, a few labels a
   });
   assert.deepEqual(clash, []);
   assert.match(await p.locator("#story-week .thumb-axis").first().textContent(), /→|↑/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+// ---- home motion ----
+const thumbLabel = (p, sel) => p.locator(`${sel} .thumb-label`).first().textContent();
+test("home motion: card thumbnails play while visible, stay still offscreen, and scrub under the pointer", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 1280 });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.goto(BASE);
+  const first = '.story-card[data-slug="visitors-recovery"] .story-thumb';
+  await p.locator(`${first} svg`).waitFor({ timeout: 15000 });
+  await p.locator(first).scrollIntoViewIfNeeded();
+  const a = await thumbLabel(p, first);
+  await p.waitForTimeout(900);
+  const b = await thumbLabel(p, first);
+  assert.notEqual(a, b, `visible thumbnail animates (${a} -> ${b})`);
+  // Pointer scrub: far left is the first period.
+  const box = await p.locator(first).boundingBox();
+  await p.mouse.move(box.x + 0.5, box.y + box.height / 2);
+  assert.equal(await thumbLabel(p, first), "Jan 2008");
+  await p.mouse.move(box.x + box.width - 0.5, box.y + box.height / 2);
+  assert.equal(await thumbLabel(p, first), "Jun 2026");
+  // A loaded card scrolled far offscreen doesn't redraw.
+  await p.mouse.move(0, 0);
+  await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await p.waitForTimeout(300);
+  const c = await thumbLabel(p, first);
+  await p.waitForTimeout(900);
+  assert.equal(await thumbLabel(p, first), c, "offscreen thumbnail is paused");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("home motion: reduced motion shows static end states and no reveal transitions", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 1280, reducedMotion: "reduce" });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.goto(BASE);
+  const sel = '.story-card[data-slug="visitors-recovery"] .story-thumb';
+  await p.locator(`${sel} svg`).waitFor({ timeout: 15000 });
+  assert.equal(await thumbLabel(p, sel), "Jun 2026", "last period, as before");
+  await p.waitForTimeout(800);
+  assert.equal(await thumbLabel(p, sel), "Jun 2026", "and it doesn't move");
+  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2", "week card shows its spotlight at once");
+  assert.ok(await p.locator("#story-week .bubble-name").count() >= 2, "with its labels");
+  const op = await p.locator(".story-card").first().evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(op, "1");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("home motion: the week card autoplays to its spotlight, and arrow keys scrub it", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 1280 });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.goto(BASE);
+  await p.locator("#story-week .week-thumb svg").waitFor({ timeout: 15000 });
+  const start = await thumbLabel(p, "#story-week");
+  await p.locator("#story-week .bubble-name").first().waitFor({ timeout: 15000 });
+  assert.notEqual(start, "2011 Q2", `started before the spotlight (${start})`);
+  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2");
+  await p.locator("#story-week .week-card").focus();
+  await p.keyboard.press("ArrowLeft");
+  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q1");
+  await p.keyboard.press("ArrowRight");
+  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2");
+  assert.ok(await p.locator("#story-week .bubble-name").count() >= 2, "labels back at the spotlight");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

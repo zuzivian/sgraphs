@@ -172,7 +172,7 @@ export function sparkSvg(id, d) {
   if (s?.points?.length > 1) {
     const ys = s.points, lo = Math.min(...ys), hi = Math.max(...ys);
     const pts = ys.map((v, i) => `${((i / (ys.length - 1)) * 116 + 2).toFixed(1)},${(30 - ((v - lo) / (hi - lo || 1)) * 26).toFixed(1)}`).join(" ");
-    return `<svg class="spark" viewBox="0 0 120 32" role="img" aria-label="Sparkline of ${esc(s.label || "the main series")}${s.from ? `, ${esc(s.from)} to ${esc(s.to)}` : ""}"><polyline points="${pts}"/></svg>`;
+    return `<svg class="spark" viewBox="0 0 120 32" role="img" aria-label="Sparkline of ${esc(s.label || "the main series")}${s.from ? `, ${esc(s.from)} to ${esc(s.to)}` : ""}"><polyline pathLength="1" points="${pts}"/></svg>`;
   }
   // Typed placeholder: honest about what we know without fetching rows.
   const kind = isTimeSeries(d) ? "series" : "table";
