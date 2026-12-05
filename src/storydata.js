@@ -1054,7 +1054,7 @@ export function ageBand(label) {
  * per age band (optionally per sex). Returns Map(area -> { total, o65, u15 }) for that year.
  * Subzone tables: rows named "<Area> - Total" are the planning areas; other rows are skipped.
  */
-export function areaCellsWide(rows) {
+export function areaCellsWide(rows, { known = null } = {}) {
   const f = rows.fields.filter((x) => x !== "_id");
   const sample = rows.records.slice(0, 100);
   const label = f.find((x) => sample.filter((r) => r[x] != null && toNumber(r[x]) == null && String(r[x]).trim()).length >= sample.length * 0.8);
@@ -1065,19 +1065,30 @@ export function areaCellsWide(rows) {
   const pickSex = cols.some((x) => x.sex === "T") ? ["T"] : cols.some((x) => x.sex === "") ? [""] : ["M", "F"];
   const use = cols.filter((x) => pickSex.includes(x.sex));
   if (use.length < 8) throw new Error(`too few age-band columns (${use.length}) in: ${f.join(",")}`);
+  // Only planning areas become bubbles. With the URA list (`known`, keys of letters and digits) a
+  // row counts if its label, or "<Area> - Total", is a planning area; subzones and totals are
+  // dropped. Without it, a table with "- Total" rows or more than 60 rows is taken to list
+  // subzones, and only its "- Total" rows are used.
+  const key = (n) => n.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const names = rows.records.map((r) => String(r[label] ?? "").trim());
-  const subzoneTable = names.some((n) => /\s-\s*total$/i.test(n));
-  const out = new Map();
+  const hasTotals = names.some((n) => /\s-\s*total$/i.test(n));
+  const subzoneTable = known ? names.some((n) => n && !/^total$/i.test(n) && !known.has(key(n.replace(/\s-\s*total$/i, "")))) : hasTotals || names.length > 60;
+  const out = new Map(), dropped = [];
   for (const r of rows.records) {
     let n = String(r[label] ?? "").trim();
     if (!n || /^total$/i.test(n)) continue;
-    if (subzoneTable) { if (!/\s-\s*total$/i.test(n)) continue; n = n.replace(/\s-\s*total$/i, ""); }
+    const isTot = /\s-\s*total$/i.test(n);
+    if (isTot) n = n.replace(/\s-\s*total$/i, "");
+    else if (!known && subzoneTable && hasTotals) continue;
+    if (known && !known.has(key(n))) { dropped.push(n); continue; }
+    if (!known && subzoneTable && !hasTotals) { dropped.push(n); continue; }
     const area = n.replace(/\s+/g, " ").toUpperCase();
+    if (out.has(area)) continue; // an area named again (e.g. a subzone sharing its name): first row wins
     const c = { total: 0, o65: 0, u15: 0 };
     for (const { c: col, band } of use) { const v = toNumber(r[col]); if (v == null) continue; c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v; }
     if (c.total > 0) out.set(area, c);
   }
-  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable };
+  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable, dropped };
 }
 /** Year of a census or survey table from its title ("Census of Population 2020", "GHS 2015"). */
 export const yearFromTitle = (t) => Number((String(t).match(/\b(19[5-9]\d|20[0-4]\d)\b(?!.*\b(19[5-9]\d|20[0-4]\d)\b)/) || [])[1]) || null;
@@ -1086,12 +1097,14 @@ export function buildAreaAgeingCensus(tables, opts = {}) {
   const cells = new Map(), used = [];
   for (const { rows, title, year = yearFromTitle(title) } of tables) {
     if (!year) continue;
-    const w = areaCellsWide(rows);
+    const w = areaCellsWide(rows, { known: opts.known || null });
+    if (w.cells.size < 3) { used.push({ year, title, areas: w.cells.size, skipped: true, dropped: w.dropped.length }); continue; }
     cells.set(Date.UTC(year, 0, 1), w.cells);
-    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length });
+    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length, dropped: w.dropped.length, droppedSample: w.dropped.slice(0, 8) });
   }
   const story = ageingFromCells(cells, opts);
   story.stats.columns = { layout: "census tables, wide", tables: used };
+  story.facts.snapshots = story.periods.slice();
   return story;
 }
 export function buildAreaAgeing(rows, { regionOf = () => null, regions = [], minResidents = 1000 } = {}) {

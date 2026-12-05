@@ -91,3 +91,13 @@ test("area ageing from census tables: wide layout ('Number' label, age-band colu
   assert.ok(o.values[2][0] > o.values[0][0], "65+ share rises");
   assert.equal(yearFromTitle("Resident Population by Planning Area/Subzone and Age Group (Census of Population 2010)"), 2010);
 });
+test("census subzone tables without '- Total' rows: only URA planning areas become bubbles", () => {
+  const bands = ["0_4", "5_9", "10_14", "15_19", "20_24", "25_29", "30_34", "35_39", "40_44", "45_49", "50_54", "55_59", "60_64", "65_69", "70_74", "75_79", "80_84", "85_and_over"];
+  const row = (n) => ({ Number: n, ...Object.fromEntries(bands.map((b) => [b, "500"])) });
+  const labels = ["Total", "Ang Mo Kio", "Ang Mo Kio Town Centre", "Cheng San", "Bedok", "Bedok North", "Kallang", "Lavender"];
+  const rows = { fields: ["Number", ...bands], records: labels.map((l, i) => ({ _id: i + 1, ...row(l) })) };
+  const known = new Set(["ANGMOKIO", "BEDOK", "KALLANG"]);
+  const w = areaCellsWide(rows, { known });
+  assert.deepEqual([...w.cells.keys()], ["ANG MO KIO", "BEDOK", "KALLANG"]);
+  assert.ok(w.subzoneTable); assert.deepEqual(w.dropped, ["Ang Mo Kio Town Centre", "Cheng San", "Bedok North", "Lavender"]);
+});

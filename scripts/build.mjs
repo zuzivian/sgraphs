@@ -515,13 +515,18 @@ if (!process.env.SKIP_STORIES) {
       const AGE_MAX_ROWS = 60000;
       const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&/]+/g, " ").trim();
       const c = datasets.filter((d) => !d.deprecated && /planning area/.test(t(d)) && /\bage\b/.test(t(d)) && /resident|population/.test(t(d))
-        && !/employed|workplace|place of work|work|difficult|disabilit|occupation|industry|religion|language|literacy|education|ethnic|marital|income|household|travel|mode of transport/.test(t(d)));
-      const annual = c.filter((d) => !/census|general household survey|\bghs\b/.test(t(d))).sort((a, b) => a.name.length - b.name.length);
-      const census = c.filter((d) => /census|general household survey|\bghs\b/.test(t(d)) && yearFromTitle(d.name)).sort((a, b) => yearFromTitle(a.name) - yearFromTitle(b.name));
+        && !/employed|workplace|place of work|\bwork|difficult|disabilit|occupation|industry|religion|language|literacy|education|ethnic|marital|income|travel|mode of transport/.test(t(d))
+        && !/household/.test(t(d).replace(/general household survey/g, "")));
+      // Snapshot tables name one year (Census 2000/2010/2020, GHS 2015); annual series name a range or "annual".
+      const yearsIn = (d) => (t(d).match(/\b(19[5-9]\d|20[0-4]\d)\b/g) || []).length;
+      const isSnapshot = (d) => /census|general household survey|\bghs\b/.test(t(d)) || (yearsIn(d) === 1 && !/annual/.test(t(d)));
+      const annual = c.filter((d) => !isSnapshot(d)).sort((a, b) => a.name.length - b.name.length);
+      const census = c.filter((d) => isSnapshot(d) && yearFromTitle(d.name)).sort((a, b) => yearFromTitle(a.name) - yearFromTitle(b.name));
       log(`annual candidates: ${annual.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
       log(`census candidates: ${census.map((d) => `${d.id} "${d.name}" (${yearFromTitle(d.name)})`).join(" | ") || "none"}`);
       const areas = await uraPlanningAreas(log);
-      const opts = { regionOf: (k) => (areas && areas.get(k)) || TOWN_REGION[k] || null, regions: REGIONS };
+      const opts = { regionOf: (k) => (areas && areas.get(k)) || TOWN_REGION[k] || null, regions: REGIONS, known: areas ? new Set(areas.keys()) : null };
+      log(`planning-area whitelist: ${areas ? `${areas.size} URA areas` : "none (URA data unavailable; subzone tables detected by row count)"}`);
       const probe = async (d) => {
         const p = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(d.id)}&limit=5`, { only429: true }));
         log(`${d.id}: total=${p.total} fields=[${p.fields.slice(0, 12).join(",")}${p.fields.length > 12 ? `,… ${p.fields.length} in all` : ""}] first rows: ${JSON.stringify(p.records.slice(0, 2)).slice(0, 300)}`);
@@ -549,7 +554,7 @@ if (!process.env.SKIP_STORIES) {
       if (tables.length < 2) throw new Error(`no usable planning area by age table (annual: ${annual.length}, census years usable: ${tables.length})`);
       const story = buildAreaAgeingCensus(tables, opts);
       story.sources = tables.map(({ src }) => ({ id: src.id, name: src.name, agency: src.agency }));
-      for (const x of story.stats.columns.tables) log(`census ${x.year}: ${x.areas} areas, label column "${x.label}", ${x.columns} age-band columns${x.subzoneTable ? ", subzone table (area totals used)" : ""}`);
+      for (const x of story.stats.columns.tables) log(x.skipped ? `census ${x.year}: SKIPPED, only ${x.areas} planning areas matched (${x.dropped} labels dropped)` : `census ${x.year}: ${x.areas} areas, label column "${x.label}", ${x.columns} age-band columns${x.subzoneTable ? ", subzone table" : ""}; ${x.dropped} non-area labels dropped${x.droppedSample.length ? ` (e.g. ${x.droppedSample.join(" | ")})` : ""}`);
       log(`areas: ${story.entities.map((e) => `${e.label}[${e.group}]`).join(", ")}; dropped: ${story.stats.dropped.join(", ") || "none"}`);
       return story;
     },

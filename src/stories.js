@@ -299,6 +299,7 @@ export const STORIES = [
     entityLabel: "Planning area",
     narrative: (f) => f && [
       `Each bubble is a URA planning area. Left to right is the share of its residents aged 65 and over; bottom to top, the share under 15. Bubble area is how many residents live there.`,
+      f.snapshots ? `The figures come from ${f.snapshots.length === 2 ? "two census years" : `${f.snapshots.length} census and survey years`} (${list(f.snapshots)}); the animation moves between them, so it shows where areas ended up, not every year in between.` : "",
       f.national[0] != null ? `Across the areas shown, residents aged 65+ went from ${f.national[0].toFixed(1)}% in ${f.from} to ${f.national[1].toFixed(1)}% in ${f.to}.` : "",
       f.oldest.last ? `The oldest area in ${f.to} was ${f.oldest.last.label} (${f.oldest.last.v.toFixed(1)}% aged 65+); the youngest, ${f.youngest.label} (${f.youngest.v.toFixed(1)}%).` : "",
     ].filter(Boolean),
