@@ -2,6 +2,7 @@
 // history (not the most recently updated). Uses only sparks.json and the catalogue snapshot.
 import { loadSparks, annotated } from "./explore.js";
 import { topicSummaries, topicTiles } from "./topicpage.js";
+import { revealOnView } from "./motion.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const median = (a) => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
@@ -47,7 +48,7 @@ function moveSpark(points) {
   const lo = Math.min(...points), hi = Math.max(...points), n = points.length;
   const xy = (v, i) => `${((i / (n - 1)) * 156 + 2).toFixed(1)},${(40 - ((v - lo) / (hi - lo || 1)) * 34).toFixed(1)}`;
   const pts = points.map(xy);
-  return `<svg class="move-spark" viewBox="0 0 160 44" aria-hidden="true"><polyline class="hist" points="${pts.slice(0, -1).join(" ")}"/><polyline class="now" points="${pts.slice(-2).join(" ")}"/><circle class="now-dot" cx="${pts.at(-1).split(",")[0]}" cy="${pts.at(-1).split(",")[1]}" r="3"/></svg>`;
+  return `<svg class="move-spark" viewBox="0 0 160 44" aria-hidden="true"><polyline class="hist" pathLength="1" points="${pts.slice(0, -1).join(" ")}"/><polyline class="now" pathLength="1" points="${pts.slice(-2).join(" ")}"/><circle class="now-dot" cx="${pts.at(-1).split(",")[0]}" cy="${pts.at(-1).split(",")[1]}" r="3"/></svg>`;
 }
 const fmtPct = (p) => (p == null ? "" : `${p > 0 ? "up" : "down"} ${Math.abs(p) < 10 ? Math.abs(p).toFixed(1) : Math.round(Math.abs(p))}%`);
 function moveCard({ d, s, m }) {
@@ -80,5 +81,6 @@ export async function renderMoves(root, datasets, { now = new Date() } = {}) {
       <p class="note">Each sparkline is the dataset's main series from its newest rows; the last step is highlighted. "Usual step" is the median size of its earlier changes.</p>
     </section>
     ${tiles.length ? `<section class="shelf" aria-labelledby="tiles-h"><div class="shelf-head"><h2 id="tiles-h">Browse by topic</h2><p><a href="#/topics">All topics →</a></p></div>${topicTiles(tiles, { compact: true })}</section>` : ""}`;
+  revealOnView([...root.querySelectorAll(".move-card, .topic-tile")]);
   root.querySelectorAll("input[name=moves-f]").forEach((r) => r.addEventListener("change", () => { root.dataset.filter = r.value; renderMoves(root, datasets, { now }); root.querySelector(`input[value=${r.value}]`)?.focus(); }));
 }

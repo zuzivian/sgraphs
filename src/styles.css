@@ -487,3 +487,23 @@ select:disabled, input:disabled { opacity: .55; }
 .week-thumb circle.thumb-dot.labelled { fill-opacity: 0.95; stroke: var(--ink); stroke-width: 0.5; }
 .week-thumb .thumb-leader { stroke: var(--ink-2); stroke-width: 0.4; }
 .week-thumb .thumb-axis { font-size: 5px; fill: var(--ink-3); }
+
+/* ---------- motion ---------- */
+:root { --ease: cubic-bezier(0.22, 1, 0.36, 1); }
+/* Staggered reveal: cards rise in as they enter the viewport (motion.js adds .reveal, then .in). */
+.reveal { opacity: 0; transform: translateY(14px); transition: opacity .5s var(--ease), transform .6s var(--ease); transition-delay: calc(var(--i, 0) * 60ms); }
+.reveal.in { opacity: 1; transform: none; }
+/* Sparklines draw themselves in once visible. */
+.reveal .move-spark .hist, .reveal .spark polyline { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.reveal.in .move-spark .hist, .reveal.in .spark polyline { animation: draw 1.1s var(--ease) forwards; animation-delay: calc(var(--i, 0) * 60ms + 150ms); }
+.reveal .move-spark .now, .reveal .move-spark .now-dot { opacity: 0; }
+.reveal.in .move-spark .now, .reveal.in .move-spark .now-dot { animation: pop .4s var(--ease) forwards; animation-delay: calc(var(--i, 0) * 60ms + 1.1s); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes pop { to { opacity: 1; } }
+.story-thumb, .week-thumb { touch-action: pan-y; cursor: ew-resize; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal, .reveal.in { opacity: 1; transform: none; transition: none; }
+  .reveal .move-spark .hist, .reveal .spark polyline { stroke-dasharray: none; stroke-dashoffset: 0; animation: none; }
+  .reveal .move-spark .now, .reveal .move-spark .now-dot { opacity: 1; animation: none; }
+  .story-thumb, .week-thumb { cursor: auto; }
+}

@@ -4,6 +4,7 @@
 import { TOPICS, OTHER, topicLabel } from "./discover.js";
 import { loadSparks, sparkSvg, card, annotated } from "./explore.js";
 import { STORIES } from "./stories.js";
+import { revealOnView } from "./motion.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const n = (v) => Number(v).toLocaleString("en-SG");
@@ -48,6 +49,7 @@ export async function renderTopics(view, datasets, { status = "" } = {}) {
   if (!grid) return;
   const list = annotated(datasets);
   grid.innerHTML = list.length ? topicTiles(topicSummaries(list, sparks)) : `<p class="note">The catalogue is still loading.</p>`;
+  revealOnView([...grid.querySelectorAll(".topic-tile")]);
 }
 
 export async function renderTopic(view, id, datasets, { status = "" } = {}) {

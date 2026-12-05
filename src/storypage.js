@@ -1,6 +1,7 @@
 // Story pages (#/story/<slug>) and the home-page Stories shelf. Story data is static JSON
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
 import { STORIES, storyBySlug, storyOfWeek, spotlightFor } from "./stories.js";
+import { playPeriods, revealOnView } from "./motion.js";
 import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
@@ -48,9 +49,16 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
     if (signal?.aborted || !li.isConnected) return;
     if (!d) return li.remove();
     const box = li.querySelector(".story-thumb");
-    if (!box.firstChild) box.appendChild(thumb(d));
+    if (box.firstChild) return;
+    // Each card plays its story in miniature (about 6 s a loop) while on screen; pointer scrubs.
+    const N = d.periods.length, svg = thumb(d);
+    box.appendChild(svg);
+    const player = playPeriods(box, (f) => thumb(d, f, { svg }), { from: 0, to: N - 1, perSecond: Math.max(3, (N - 1) / 6) });
+    scrubbable(box, player, 0, N - 1);
+    signal?.addEventListener("abort", () => player.stop());
   }).catch(() => {});
   const cards = [...root.querySelectorAll(".story-card")];
+  revealOnView(cards);
   if (typeof IntersectionObserver === "function") {
     const io = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); fill(e.target); } }, { rootMargin: "150px 0px" });
     cards.forEach((li) => io.observe(li));
@@ -83,25 +91,57 @@ function renderWeekly(box, { story: s, week }, d, card) {
         <span class="story-cta">Open at ${esc(sp.at)} <span aria-hidden="true">→</span></span></span>
       <span class="week-thumb" aria-hidden="true"></span></a>`;
   const wt = box.querySelector(".week-thumb");
-  wt.appendChild(thumb(d, sp.index, { big: true }));
+  // Autoplay into the spotlight moment, then settle there with labels. Bubble charts play the
+  // last ~12 periods in a fixed frame (no rescaling while moving); other kinds play from the start.
+  const to = sp.index, from = d.kind === "bubble" || !d.kind ? Math.max(0, to - 12) : 0;
+  const win = d.kind === "bubble" || !d.kind ? [from, to] : null;
+  const svg = thumb(d, from, { big: true, window: win, labels: false });
+  wt.appendChild(svg);
+  const draw = (f, labels = false) => thumb(d, f, { big: true, svg, window: win, labels });
+  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, perSecond: Math.max(2.5, (to - from) / 4), loop: false, onSettle: () => draw(to, true) });
+  scrubbable(wt, player, from, to, { onEnd: () => draw(to, true) });
+  // Arrow keys on the card scrub too (the card is a link, so Enter still opens the story).
+  const link = box.querySelector(".week-card");
+  link.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const f = Math.round(player.f) + (e.key === "ArrowRight" ? 1 : -1);
+    player.scrubTo(Math.max(from, Math.min(to, f)));
+    if (Math.round(player.f) >= to) draw(to, true);
+  });
   const items = (d.groups?.items || []).filter((g) => d.entities.some((e) => e.group === g.id));
   if (items.length > 1) wt.insertAdjacentHTML("beforeend", `<span class="week-legend">${items.map((g) => `<span><i style="background:${groupColour(d, g.id)}"></i>${esc(g.label)}</span>`).join("")}</span>`);
   box.hidden = false;
   card.remove(); // it is in the big slot; don't show it twice
 }
 
-/** Tiny static picture of the story at one period (default: its last), for shelf cards. */
+/** Pointer scrubbing over a thumbnail: horizontal position picks the period; leaving resumes. */
+function scrubbable(el, player, from, to, { onEnd } = {}) {
+  el.addEventListener("pointermove", (e) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return;
+    player.scrubTo(from + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (to - from));
+  });
+  el.addEventListener("pointerleave", () => { if (player.f >= to) onEnd?.(); player.resume(); });
+}
 /** Colour of a group, matching the story charts: the story's groups in order; "other" is neutral. */
 function groupColour(d, g) {
   if (g === "other") return "var(--ink-3)";
   const k = (d.groups?.items || []).findIndex((x) => x.id === g);
   return k >= 0 ? `var(--series-${(k % 8) + 1})` : null;
 }
-function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
+/**
+ * Small static picture of a story at one period (default: its last). Also redraws an existing
+ * svg in place (opts.svg) for the home-page animations, where `at` may be fractional: bubbles
+ * glide between periods, other kinds step. opts.window = [from, to] fixes a bubble chart's frame
+ * over those periods (so an animation doesn't rescale every frame); opts.labels = false hides
+ * the bubble names while moving.
+ */
+export function thumb(d, at = d.periods.length - 1, { big = false, svg: reuse = null, window: win = null, labels: showLabels = true } = {}) {
   const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
+  const svg = reuse || document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 240 104");
-  const last = at;
+  const atF = Math.max(0, Math.min(d.periods.length - 1, at)), last = Math.round(atF);
   const label = `<text x="4" y="12" class="thumb-label">${esc(d.periods[last])}</text>`;
   const f1 = (v) => v.toFixed(1);
   if (d.kind === "barrace") {
@@ -128,18 +168,22 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
     const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
     svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null || i > last ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
   } else {
-    const ents = d.entities.filter((e) => e.values[last]);
-    const pts = ents.map((e) => e.values[last]);
-    // Big (Story of the week): scale to this period's own spread so bubbles fill the frame, and
-    // size them by their data; small cards keep one frame for every period.
-    const all = big ? pts : d.entities.flatMap((e) => e.values.filter(Boolean));
+    // Value at a fractional period: linear between the two neighbouring periods when both exist.
+    const i0 = Math.floor(atF), i1 = Math.min(d.periods.length - 1, i0 + 1), t = atF - i0;
+    const valAt = (e) => { const a = e.values[i0], b = e.values[i1]; return a && b ? a.map((v, k) => (v == null || b[k] == null ? v : v + (b[k] - v) * t)) : (t < 0.5 ? a || b : b || a); };
+    const ents = d.entities.filter((e) => valAt(e));
+    const pts = ents.map(valAt);
+    // Big (Story of the week): scale to this period's own spread (or to opts.window's periods
+    // while animating) so bubbles fill the frame, and size them by their data; small cards keep
+    // one frame for every period.
+    const all = win ? d.entities.flatMap((e) => e.values.slice(win[0], win[1] + 1).filter(Boolean)) : big ? pts : d.entities.flatMap((e) => e.values.filter(Boolean));
     const log = (axis) => big && d[axis]?.scale === "log";
     const tx = (v, ax) => (log(ax) ? Math.log10(Math.max(v, 1e-9)) : v);
     const xs = all.map((v) => tx(v[0], "x")), ys = all.map((v) => tx(v[1], "y"));
     const pad = (lo, hi) => { const p = (hi - lo || 1) * (big ? 0.08 : 0); return [lo - p, hi + p]; };
     const [ax, bx] = pad(Math.min(...xs), Math.max(...xs)), [ay, by] = pad(Math.min(...ys), Math.max(...ys));
     const sized = big && d.size && d.size.constant === false && d.size.max > 0;
-    const smax = sized ? Math.max(...pts.map((v) => v[2] || 0)) || 1 : 1;
+    const smax = sized ? Math.max(...all.map((v) => v[2] || 0)) || 1 : 1;
     const r = (v) => (sized && v[2] ? 2 + 8 * Math.sqrt(v[2] / smax) : big ? 4.5 : 4);
     if (big) svg.setAttribute("viewBox", "0 0 240 124");
     const H0 = big ? 110 : 98, HH = big ? 84 : 74; // big: room for axis captions
@@ -155,7 +199,7 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
     const cx = order.reduce((a, o) => a + o.x, 0) / order.length, cy = order.reduce((a, o) => a + o.y, 0) / order.length;
     const hitsCircle = (b, self) => order.some((o) => o !== self && o.x + o.r > b.x0 && o.x - o.r < b.x1 && o.y + o.r > b.y0 && o.y - o.r < b.y1);
     const boxes = [], labels = [], labelled = new Set();
-    for (const o of pick) {
+    for (const o of showLabels ? pick : []) {
       const name = o.e.label.length > 16 ? `${o.e.label.slice(0, 15)}…` : o.e.label, w = name.length * 3.1, h = 6;
       const away = Math.atan2(o.y - cy, o.x - cx);
       let done = null;
