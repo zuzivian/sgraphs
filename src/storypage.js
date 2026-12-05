@@ -82,12 +82,21 @@ function renderWeekly(box, { story: s, week }, d, card) {
         <span class="week-hook">${esc(sp.hook)}</span>
         <span class="story-cta">Open at ${esc(sp.at)} <span aria-hidden="true">→</span></span></span>
       <span class="week-thumb" aria-hidden="true"></span></a>`;
-  box.querySelector(".week-thumb").appendChild(thumb(d, sp.index, { big: true }));
+  const wt = box.querySelector(".week-thumb");
+  wt.appendChild(thumb(d, sp.index, { big: true }));
+  const items = (d.groups?.items || []).filter((g) => d.entities.some((e) => e.group === g.id));
+  if (items.length > 1) wt.insertAdjacentHTML("beforeend", `<span class="week-legend">${items.map((g) => `<span><i style="background:${groupColour(d, g.id)}"></i>${esc(g.label)}</span>`).join("")}</span>`);
   box.hidden = false;
   card.remove(); // it is in the big slot; don't show it twice
 }
 
 /** Tiny static picture of the story at one period (default: its last), for shelf cards. */
+/** Colour of a group, matching the story charts: the story's groups in order; "other" is neutral. */
+function groupColour(d, g) {
+  if (g === "other") return "var(--ink-3)";
+  const k = (d.groups?.items || []).findIndex((x) => x.id === g);
+  return k >= 0 ? `var(--series-${(k % 8) + 1})` : null;
+}
 function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
@@ -104,7 +113,7 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
       svg.setAttribute("viewBox", "0 0 240 124");
       const short = (t) => (t.length > 18 ? `${t.slice(0, 17)}…` : t);
       const fmtv = (v) => (Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)}K` : (Math.round(v * 10) / 10).toLocaleString("en-SG"));
-      svg.innerHTML = label + rows.map(([e, v], i) => { const y = 16 + i * 13, w = Math.max(1, (Math.max(0, v) / max) * 120); return `<text x="72" y="${y + 6.5}" text-anchor="end" class="thumb-name">${esc(short(e.short || e.label))}</text><rect x="76" y="${y}" width="${f1(w)}" height="9" rx="2" class="thumb-dot"/><text x="${f1(80 + w)}" y="${y + 6.5}" class="thumb-name val">${fmtv(v)}</text>`; }).join("");
+      svg.innerHTML = label + rows.map(([e, v], i) => { const y = 16 + i * 13, w = Math.max(1, (Math.max(0, v) / max) * 120), c = groupColour(d, e.group); return `<text x="72" y="${y + 6.5}" text-anchor="end" class="thumb-name">${esc(short(e.short || e.label))}</text><rect x="76" y="${y}" width="${f1(w)}" height="9" rx="2" class="thumb-dot"${c ? ` style="fill:${c}"` : ""}/><text x="${f1(80 + w)}" y="${y + 6.5}" class="thumb-name val">${fmtv(v)}</text>`; }).join("");
       return svg;
     }
     svg.innerHTML = label + rows.map(([, v], i) => `<rect x="8" y="${20 + i * 13}" width="${f1((v / max) * 224)}" height="9" rx="2" class="thumb-dot"/>`).join("");
@@ -119,7 +128,8 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
     const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
     svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null || i > last ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
   } else {
-    const pts = d.entities.map((e) => e.values[last]).filter(Boolean);
+    const ents = d.entities.filter((e) => e.values[last]);
+    const pts = ents.map((e) => e.values[last]);
     // Big (Story of the week): scale to this period's own spread so bubbles fill the frame, and
     // size them by their data; small cards keep one frame for every period.
     const all = big ? pts : d.entities.flatMap((e) => e.values.filter(Boolean));
@@ -133,7 +143,25 @@ function thumb(d, at = d.periods.length - 1, { big = false } = {}) {
     const r = (v) => (sized && v[2] ? 2 + 8 * Math.sqrt(v[2] / smax) : big ? 4.5 : 4);
     if (big) svg.setAttribute("viewBox", "0 0 240 124");
     const H0 = big ? 118 : 98, HH = big ? 92 : 74;
-    svg.innerHTML = label + pts.slice().sort((p, q) => (q[2] || 0) - (p[2] || 0)).map((v) => `<circle cx="${f1(10 + ((tx(v[0], "x") - ax) / (bx - ax || 1)) * 220)}" cy="${f1(H0 - ((tx(v[1], "y") - ay) / (by - ay || 1)) * HH)}" r="${f1(r(v))}" class="thumb-dot"/>`).join("");
+    const at_ = (v) => ({ x: 10 + ((tx(v[0], "x") - ax) / (bx - ax || 1)) * 220, y: H0 - ((tx(v[1], "y") - ay) / (by - ay || 1)) * HH });
+    const order = ents.map((e, i) => ({ e, v: pts[i], ...at_(pts[i]) })).sort((p, q) => (q.v[2] || 0) - (p.v[2] || 0));
+    let marks = order.map((o) => { const c = big ? groupColour(d, o.e.group) : null; return `<circle cx="${f1(o.x)}" cy="${f1(o.y)}" r="${f1(r(o.v))}" class="thumb-dot"${c ? ` style="fill:${c}"` : ""}><title>${esc(o.e.label)}</title></circle>`; }).join("");
+    if (big) {
+      // Name the 3 largest bubbles and the most extreme on each axis (up to 5), skipping any
+      // label that would overlap one already placed.
+      const pick = [...order.slice(0, 3)];
+      for (const f of [(o) => o.x, (o) => -o.x, (o) => -o.y, (o) => o.y]) { const m = order.slice().sort((p, q) => f(q) - f(p))[0]; if (m && !pick.includes(m) && pick.length < 5) pick.push(m); }
+      const placed = [];
+      for (const o of pick) {
+        const name = o.e.label.length > 16 ? `${o.e.label.slice(0, 15)}…` : o.e.label, w = name.length * 3.3, rr = r(o.v);
+        const right = o.x + rr + 2 + w <= 238, x = right ? o.x + rr + 2 : o.x - rr - 2, y = o.y + 2;
+        const box = { x0: right ? x : x - w, x1: right ? x + w : x, y0: y - 6, y1: y + 1 };
+        if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+        placed.push(box);
+        marks += `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${right ? "start" : "end"}" class="thumb-name bubble-name">${esc(name)}</text>`;
+      }
+    }
+    svg.innerHTML = label + marks;
   }
   return svg;
 }

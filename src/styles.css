@@ -480,3 +480,6 @@ select:disabled, input:disabled { opacity: .55; }
 .story-thumb { display: block; aspect-ratio: 240 / 104; }
 .week-thumb .thumb-name { font-size: 6px; fill: var(--ink-2); font-weight: 600; }
 .week-thumb .thumb-name.val { font-weight: 500; fill: var(--ink-3); }
+.week-thumb .bubble-name { font-size: 5.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 1.6px; stroke-linejoin: round; }
+.week-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 0.78rem; color: var(--ink-2); }
+.week-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
