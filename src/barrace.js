@@ -87,11 +87,11 @@ export function mountBarRace(root, data, opts = {}) {
     const M = { t: 26, r: narrow ? 52 : 64, b: 40, l: narrow ? 112 : 150 };
     const H = M.t + n * rowH + M.b, iw = W - M.l - M.r;
     // Fixed domain over every period in this view, so a bar's length always means the same number.
-    let max = 0;
-    for (let i = V.from; i < data.periods.length; i++) for (const r of rankAt(V.entities, V.valueOf, i, n)) max = Math.max(max, Math.min(V.cap ?? Infinity, r.v));
+    let max = 0, min = 0; // negatives (e.g. prices falling in a year) draw left of a zero line
+    for (let i = V.from; i < data.periods.length; i++) for (const r of rankAt(V.entities, V.valueOf, i, n)) { max = Math.max(max, Math.min(V.cap ?? Infinity, r.v)); min = Math.min(min, r.v); }
     if (V.ref) max = Math.max(max, V.ref * 1.1);
-    const ticks = niceTicks(0, max, narrow ? (V.unit === "S$bn" ? 2 : 3) : 6), x1 = ticks.at(-1);
-    const X = (v) => M.l + (Math.min(v, x1) / x1) * iw;
+    const ticks = niceTicks(min, max, narrow ? (V.unit === "S$bn" ? 2 : 3) : 6), x0 = Math.min(0, ticks[0]), x1 = ticks.at(-1);
+    const X = (v) => M.l + ((Math.max(x0, Math.min(v, x1)) - x0) / (x1 - x0)) * iw;
     tl.plot.innerHTML = "";
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "chart race-svg", role: "img", "aria-label": opts.describe || "" }, tl.plot);
     const bg = el("text", { x: M.l + iw - 4, y: M.t + n * rowH - 10, "text-anchor": "end", class: "bg-period" }, svg);
@@ -99,6 +99,7 @@ export function mountBarRace(root, data, opts = {}) {
     for (const t of ticks) { el("line", { x1: X(t), x2: X(t), y1: M.t - 6, y2: M.t + n * rowH }, g); el("text", { x: X(t), y: M.t + n * rowH + 16, "text-anchor": "middle", class: "tick" }, g).textContent = V.ref || V.pct ? `${t}%` : V.unit === "S$" ? `S$${formatNumber(t, "compact")}` : V.unit === "S$bn" ? `S$${formatNumber(t)}bn` : formatNumber(t, "compact"); }
     el("text", { x: M.l + iw / 2, y: H - 6, "text-anchor": "middle", class: "axis-label" }, svg).textContent = V.axis;
     if (V.ref) { el("line", { x1: X(V.ref), x2: X(V.ref), y1: M.t - 10, y2: M.t + n * rowH, class: "ref-line" }, svg); el("text", { x: X(V.ref) + 4, y: M.t - 12, class: "guide-label" }, svg).textContent = "2019 level"; }
+    if (x0 < 0) el("line", { x1: X(0), x2: X(0), y1: M.t - 6, y2: M.t + n * rowH, class: "zero-line" }, svg);
     const total = el("text", { x: M.l, y: 14, class: "race-total" }, svg);
     const bars = new Map();
     const layer = el("g", {}, svg);
@@ -106,7 +107,7 @@ export function mountBarRace(root, data, opts = {}) {
       const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden", ...(e.group ? { "data-group": e.group } : {}) }, layer);
       const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar", style: `--c:${colourOf(e.group)}` }, gg);
       const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); // Long names are shortened to fit the label column; the full name is in the title and table.
-      const maxCh = Math.floor((M.l - 12) / 6.9), lab = narrow && e.short ? e.short : e.label;
+      const maxCh = Math.floor((M.l - 12) / 6.9), lab = e.short && (narrow || e.label.length > maxCh) ? e.short : e.label;
       name.textContent = lab.length > maxCh ? `${lab.slice(0, maxCh - 1).trimEnd()}…` : lab;
       if (name.textContent !== e.label) el("title", {}, name).textContent = e.label;
       const val = el("text", { dy: "0.32em", class: "race-val" }, gg);
@@ -142,13 +143,13 @@ export function mountBarRace(root, data, opts = {}) {
       if (y > M.t + (n - 0.5) * rowH) { gg.setAttribute("visibility", "hidden"); continue; }
       gg.setAttribute("visibility", "visible");
       gg.setAttribute("opacity", String(a == null || b == null ? Math.max(0.15, 1 - Math.abs((a == null ? 1 - t : t))) : 1));
-      const w = Math.max(1, X(v) - M.l);
-      r.setAttribute("y", y + 4); r.setAttribute("width", w.toFixed(1));
+      const z = X(0), xe = X(v), w = Math.max(1, Math.abs(xe - z));
+      r.setAttribute("y", y + 4); r.setAttribute("x", Math.min(z, xe).toFixed(1)); r.setAttribute("width", w.toFixed(1));
       r.classList.toggle("active", hover === e);
       gg.classList.toggle("dim", Boolean(groupsOn.size && !groupsOn.has(e.group) && hover !== e));
       name.setAttribute("y", y + rowH / 2);
-      val.setAttribute("x", (M.l + w + 6).toFixed(1)); val.setAttribute("y", y + rowH / 2); val.textContent = V.fmt(v);
-      over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (M.l + w - 4).toFixed(1)); over.setAttribute("y", y + rowH / 2);
+      val.setAttribute("x", (Math.max(z, xe) + 6).toFixed(1)); val.setAttribute("y", y + rowH / 2); val.textContent = V.fmt(v);
+      over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (xe - 4).toFixed(1)); over.setAttribute("y", y + rowH / 2);
     }
     if (hover) showTip(hover, Math.round(f));
     renderTable(Math.round(f));
@@ -156,6 +157,14 @@ export function mountBarRace(root, data, opts = {}) {
   function showTip(e, i) {
     const b = built.bars.get(e.id);
     if (!b || b.gg.getAttribute("visibility") === "hidden") { tip.style.display = "none"; return; }
+    if (Array.isArray(data.views)) {
+      tip.innerHTML = `<strong>${esc(e.label)}</strong> · ${esc(data.periods[i])}` + data.views.map((v) => { const x = e.v?.[v.id]?.[i]; return `<div>${esc(v.label)}: <b>${x == null ? "no figure" : esc(fmtFor(v.unit)(x))}</b></div>`; }).join("");
+      tip.style.display = "block";
+      const bb = b.r.getBoundingClientRect(), rb = root.getBoundingClientRect();
+      tip.style.left = `${Math.min(rb.width - tip.offsetWidth - 4, Math.max(4, bb.right - rb.left + 8))}px`;
+      tip.style.top = `${Math.max(4, bb.top - rb.top - 6)}px`;
+      return;
+    }
     const raw = e.values[i], rec = recoveryAt(e, i, monthOf(data.periods[i]));
     tip.innerHTML = `<strong>${esc(e.label)}</strong> · ${esc(data.periods[i])}<div>Visitors: <b>${raw == null ? "no figure" : formatNumber(raw)}</b></div>${rec != null ? `<div>vs same month 2019: <b>${Math.round(rec)}%</b></div>` : ""}`;
     tip.style.display = "block";

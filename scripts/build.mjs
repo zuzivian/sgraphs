@@ -19,13 +19,13 @@ import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, 
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
 import { FEATURED } from "../src/featured.js";
 import { summarize, caption } from "../src/insights.js";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure, buildTrade, buildIndustry } from "../src/storydata.js";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure, buildTrade, buildIndustry, buildAreaAgeing, buildAreaAgeingCensus, yearFromTitle, buildPrices } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
 import { get, fetchTable } from "./net.mjs";
 import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
 import { sparkFrom, fromCache } from "../src/sparks.js";
-import { REGIONS, areasFromGeoJson, mapTownRegions, outlineFromGeoJson } from "../src/regions.js";
+import { REGIONS, TOWN_REGION, areasFromGeoJson, mapTownRegions, outlineFromGeoJson } from "../src/regions.js";
 import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
@@ -506,6 +506,77 @@ if (!process.env.SKIP_STORIES) {
       log(`grain ${story.stats.grain}; GDP row "${story.stats.gdpRow}"; leaf sum / GDP in ${story.facts.to}: ${story.stats.nestRatio?.toFixed(3)}${story.facts.unitInferred ? "; unit inferred from the size of GDP" : ""}`);
       log(`rows: ${story.stats.classes.join(" | ")}`);
       return story;
+    },
+    "area-ageing": async (log) => {
+      // Residents by planning area of RESIDENCE and age (not workplace, employment or difficulty
+      // tables). Prefer an annual long series; else combine census tables (2000/2010/2020...) into
+      // periods. Cost-capped: each candidate is probed for size first (1 request) and skipped above
+      // AGE_MAX_ROWS (~24 requests at 2,500 a page).
+      const AGE_MAX_ROWS = 60000;
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&/]+/g, " ").trim();
+      const c = datasets.filter((d) => !d.deprecated && /planning area/.test(t(d)) && /\bage\b/.test(t(d)) && /resident|population/.test(t(d))
+        && !/employed|workplace|place of work|\bwork|difficult|disabilit|occupation|industry|religion|language|literacy|education|ethnic|marital|income|travel|mode of transport/.test(t(d))
+        && !/household/.test(t(d).replace(/general household survey/g, "")));
+      // Snapshot tables name one year (Census 2000/2010/2020, GHS 2015); annual series name a range or "annual".
+      const yearsIn = (d) => (t(d).match(/\b(19[5-9]\d|20[0-4]\d)\b/g) || []).length;
+      const isSnapshot = (d) => /census|general household survey|\bghs\b/.test(t(d)) || (yearsIn(d) === 1 && !/annual/.test(t(d)));
+      const annual = c.filter((d) => !isSnapshot(d)).sort((a, b) => a.name.length - b.name.length);
+      const census = c.filter((d) => isSnapshot(d) && yearFromTitle(d.name)).sort((a, b) => yearFromTitle(a.name) - yearFromTitle(b.name));
+      log(`annual candidates: ${annual.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      log(`census candidates: ${census.map((d) => `${d.id} "${d.name}" (${yearFromTitle(d.name)})`).join(" | ") || "none"}`);
+      const areas = await uraPlanningAreas(log);
+      const opts = { regionOf: (k) => (areas && areas.get(k)) || TOWN_REGION[k] || null, regions: REGIONS, known: areas ? new Set(areas.keys()) : null };
+      log(`planning-area whitelist: ${areas ? `${areas.size} URA areas` : "none (URA data unavailable; subzone tables detected by row count)"}`);
+      const probe = async (d) => {
+        const p = parseRows(await get(`${UPSTREAM.datastoreBase}/datastore_search?resource_id=${encodeURIComponent(d.id)}&limit=5`, { only429: true }));
+        log(`${d.id}: total=${p.total} fields=[${p.fields.slice(0, 12).join(",")}${p.fields.length > 12 ? `,… ${p.fields.length} in all` : ""}] first rows: ${JSON.stringify(p.records.slice(0, 2)).slice(0, 300)}`);
+        if (p.total > AGE_MAX_ROWS) { log(`  skipped: ${p.total} rows is over the ${AGE_MAX_ROWS}-row cap (~${Math.ceil(p.total / 2500)} requests)`); return null; }
+        return p;
+      };
+      for (const d of annual.slice(0, 2)) {
+        if (!(await probe(d))) continue;
+        try {
+          const story = buildAreaAgeing(await fetchTable(d.id, { max: AGE_MAX_ROWS }), opts);
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+          log(`source ${d.id}: ${JSON.stringify(story.stats.columns)}; rows used ${story.stats.used}`);
+          log(`areas: ${story.entities.map((e) => `${e.label}[${e.group}]`).join(", ")}; dropped: ${story.stats.dropped.join(", ") || "none"}`);
+          return story;
+        } catch (e) { log(`  tried ${d.id}: ${e.message}`); }
+      }
+      // Census tables: one per year (the most specific title per year), small (one row per area or subzone).
+      const byYear = new Map();
+      for (const d of census) { const y = yearFromTitle(d.name); if (!byYear.has(y) || /subzone/.test(t(byYear.get(y))) && !/subzone/.test(t(d))) byYear.set(y, d); }
+      const tables = [];
+      for (const [y, d] of [...byYear].sort((a, b) => a[0] - b[0]).slice(-6)) {
+        if (!(await probe(d))) continue;
+        tables.push({ rows: await fetchAllRows(d.id), title: d.name, year: y, src: d });
+      }
+      if (tables.length < 2) throw new Error(`no usable planning area by age table (annual: ${annual.length}, census years usable: ${tables.length})`);
+      const story = buildAreaAgeingCensus(tables, opts);
+      story.sources = tables.map(({ src }) => ({ id: src.id, name: src.name, agency: src.agency }));
+      for (const x of story.stats.columns.tables) log(x.skipped ? `census ${x.year}: SKIPPED, ${x.reason || `only ${x.areas} planning areas matched`} (${x.dropped} labels dropped${x.droppedSample?.length ? `, e.g. ${x.droppedSample.join(" | ")}` : ""})` : `census ${x.year}: ${x.areas} areas, label column "${x.label}", ${x.columns} age-band columns${x.subzoneTable ? ", subzone table" : ""}; ${x.dropped} non-area labels dropped${x.droppedSample.length ? ` (e.g. ${x.droppedSample.join(" | ")})` : ""}${x.totalsDropped?.length ? `; WARNING "total" rows not matched to an area: ${x.totalsDropped.join(" | ")}` : ""}`);
+      log(`areas: ${story.entities.map((e) => `${e.label}[${e.group}]`).join(", ")}; dropped: ${story.stats.dropped.join(", ") || "none"}`);
+      return story;
+    },
+    prices: async (log) => {
+      // Cost: 1 table fetch.
+      const t = (d) => String(d.name || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
+      const c = datasets.filter((d) => !d.deprecated && /consumer price index|\bcpi\b/.test(t(d)) && !/percent|change|weights?|household|income|core|mas|imputed|excluding/.test(t(d)))
+        .sort((a, b) => (/annual/.test(t(b)) - /annual/.test(t(a))) || (/division|category|group/.test(t(b)) - /division|category|group/.test(t(a))) || a.name.length - b.name.length);
+      log(`candidates: ${c.map((d) => `${d.id} "${d.name}"`).join(" | ") || "none"}`);
+      let last = null;
+      for (const d of c.slice(0, 3)) {
+        const rows = await fetchAllRows(d.id);
+        log(`trying ${d.id} "${d.name}": rows ${rows.records.length}/${rows.total} fields=[${rows.fields.slice(0, 6).join(",")}${rows.fields.length > 6 ? `,… ${rows.fields.length} in all` : ""}]`);
+        try {
+          const story = buildPrices({ rows, title: d.name });
+          story.sources = [{ id: d.id, name: d.name, agency: d.agency }];
+          log(`grain ${story.stats.grain}; base ${story.facts.base}; all items "${story.stats.allItems}"; divisions: ${story.stats.divisions.join(" | ")}`);
+          log(`not used: ${story.stats.skipped.join(" | ") || "none"}`);
+          return story;
+        } catch (e) { last = e; log(`  ${e.message}`); }
+      }
+      throw last || new Error("no CPI table in the catalogue snapshot");
     },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });

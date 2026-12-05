@@ -196,8 +196,11 @@ export function mountBubble(root, data, opts = {}) {
       const pts = []; for (let i = 0; i <= 40; i++) { const px = x0 * 0.5 + ((x1 * 1.5 - x0 * 0.5) * i) / 40; if (fy(px) > 0) pts.push(`${X(px).toFixed(1)},${Y(fy(px)).toFixed(1)}`); }
       el("polyline", { points: pts.join(" "), class: "guide" }, guides);
       // label at the right edge where the line is inside the plot
-      const lx = x1, ly = fy(lx);
-      if (Y(ly) > M.t && Y(ly) < M.t + ih) el("text", { x: X(lx) - 4, y: Y(ly) - 6, "text-anchor": "end", class: "guide-label" }, guides).textContent = gd.label;
+      // Label at the last point of the line still inside the plot (right edge or top edge).
+      let lab = null;
+      for (let i = 40; i >= 0 && !lab; i--) { const px = x0 * 0.5 + ((x1 * 1.5 - x0 * 0.5) * i) / 40, py = fy(px); if (py > 0 && X(px) <= M.l + iw && Y(py) >= M.t + 12 && Y(py) <= M.t + ih) lab = [X(px), Y(py)]; }
+      // In the left half of the plot the label runs rightwards from the line, so it never clips.
+      if (lab) { const w = gd.label.length * 6.4, left = lab[0] + 6 + w <= M.l + iw || lab[0] - 4 - w < M.l; el("text", { x: lab[0] + (left ? 6 : -4), y: lab[1] + (left ? 4 : -6), "text-anchor": left ? "start" : "end", class: "guide-label" }, guides).textContent = gd.label; }
     }
     trail = el("g", { class: "trails" }, svg);
     trailDots = el("g", { class: "trail-dots" }, svg);

@@ -1031,3 +1031,204 @@ export function buildIndustry({ rows, title }, { from = 1960, meta = "" } = {}) 
     stats: { periods: periods.length, entities: entities.length, grain: A.from, gdpRow: gdp?.label || null, classes: classes.map((c) => `${c.kind}:${c.label}`), nestRatio },
   };
 }
+
+// ---------- planning areas by age ----------
+/** [lo, hi] years for an age-band label ("65 - 69", "65_to_69", "90_and_over", "85 & Over"); null for totals. */
+export function ageBand(label) {
+  const l = String(label ?? "").toLowerCase().replace(/_/g, " ");
+  if (/total|all ages/.test(l)) return null;
+  let m;
+  if ((m = l.match(/(\d+)\s*(?:-|to|–)\s*(\d+)/)) || (m = l.match(/(?:^|\D)(\d+)\s+(\d+)$/))) return [+m[1], +m[2]];
+  if ((m = l.match(/(\d+)\s*(?:and\s*)?over$/))) return [+m[1], Infinity];
+  if ((m = l.match(/(\d+)\s*(?:years?\s*)?(?:&|and)?\s*(?:over|above|\+)/))) return [+m[1], Infinity];
+  if ((m = l.match(/^(\d+)$/))) return [+m[1], +m[1]];
+  return null;
+}
+/**
+ * "Where Singapore is ageing": one bubble per planning area per year. x = share of residents aged
+ * 65+, y = share aged under 15, size = residents. rows: a long table with year, planning area, age
+ * (and optionally subzone, sex) columns and a count. regionOf(areaKey) -> region id for colour.
+ */
+/**
+ * Census-style wide table: one row per planning area (label column, e.g. "Number"), one column
+ * per age band (optionally per sex). Returns Map(area -> { total, o65, u15 }) for that year.
+ * Subzone tables: rows named "<Area> - Total" are the planning areas; other rows are skipped.
+ */
+export function areaCellsWide(rows, { known = null } = {}) {
+  const f = rows.fields.filter((x) => x !== "_id");
+  const sample = rows.records.slice(0, 100);
+  const label = f.find((x) => sample.filter((r) => r[x] != null && toNumber(r[x]) == null && String(r[x]).trim()).length >= sample.length * 0.8);
+  if (!label) throw new Error(`no planning-area label column in: ${f.join(",")}`);
+  const sexOf = (c) => (/^(total|both)/i.test(c) ? "T" : /^males?\b|^male_/i.test(c) ? "M" : /^females?\b|^female_/i.test(c) ? "F" : "");
+  const bandOf = (c) => ageBand(c.replace(/^(total|both sexes|males?|females?)[_\s-]*/i, ""));
+  const cols = f.filter((c) => c !== label).map((c) => ({ c, sex: sexOf(c), band: bandOf(c) })).filter((x) => x.band);
+  const pickSex = cols.some((x) => x.sex === "T") ? ["T"] : cols.some((x) => x.sex === "") ? [""] : ["M", "F"];
+  const use = cols.filter((x) => pickSex.includes(x.sex));
+  if (use.length < 8) throw new Error(`too few age-band columns (${use.length}) in: ${f.join(",")}`);
+  // Only planning areas become bubbles. With the URA list (`known`, keys of letters and digits) a
+  // row counts if its label, or "<Area> - Total", is a planning area; subzones and totals are
+  // dropped. Without it, a table with "- Total" rows or more than 60 rows is taken to list
+  // subzones, and only its "- Total" rows are used.
+  const key = (n) => n.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const names = rows.records.map((r) => String(r[label] ?? "").trim());
+  const hasTotals = names.some((n) => /\s*-\s*total$/i.test(n));
+  const subzoneTable = known ? names.some((n) => n && !/^total$/i.test(n) && !known.has(key(n.replace(/\s*-\s*total$/i, "")))) : hasTotals || names.length > 60;
+  const out = new Map(), dropped = [];
+  for (const r of rows.records) {
+    let n = String(r[label] ?? "").trim();
+    if (!n || /^total$/i.test(n)) continue;
+    const isTot = /\s*-\s*total$/i.test(n);
+    if (isTot) n = n.replace(/\s*-\s*total$/i, "");
+    else if (!known && subzoneTable && hasTotals) continue;
+    if (known && !known.has(key(n))) { dropped.push(n); continue; }
+    if (!known && subzoneTable && !hasTotals) { dropped.push(n); continue; }
+    const area = n.replace(/\s+/g, " ").toUpperCase();
+    if (out.has(area)) continue; // an area named again (e.g. a subzone sharing its name): first row wins
+    const c = { total: 0, o65: 0, u15: 0 };
+    for (const { c: col, band } of use) { const v = toNumber(r[col]); if (v == null) continue; c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v; }
+    if (c.total > 0) out.set(area, c);
+  }
+  return { cells: out, label, columns: use.map((x) => x.c), subzoneTable, dropped, totalsDropped: dropped.filter((n) => /total/i.test(n)) };
+}
+/** Year of a census or survey table from its title ("Census of Population 2020", "GHS 2015"). */
+export const yearFromTitle = (t) => Number((String(t).match(/\b(19[5-9]\d|20[0-4]\d)\b(?!.*\b(19[5-9]\d|20[0-4]\d)\b)/) || [])[1]) || null;
+/** Several census tables (one year each) as one planning-area ageing story. */
+export function buildAreaAgeingCensus(tables, opts = {}) {
+  const cells = new Map(), used = [];
+  for (const { rows, title, year = yearFromTitle(title) } of tables) {
+    if (!year) continue;
+    const w = areaCellsWide(rows, { known: opts.known || null });
+    if (w.cells.size < 3) { used.push({ year, title, areas: w.cells.size, skipped: true, dropped: w.dropped.length }); continue; }
+    cells.set(Date.UTC(year, 0, 1), w.cells);
+    used.push({ year, title, areas: w.cells.size, label: w.label, subzoneTable: w.subzoneTable, columns: w.columns.length, dropped: w.dropped.length, droppedSample: w.dropped.slice(0, 8), totalsDropped: w.totalsDropped });
+  }
+  // Guard: a year matching far fewer areas than the best year is a parsing slip, not a real
+  // change; dropping it keeps bubbles from vanishing for one frame.
+  const best = Math.max(0, ...[...cells.values()].map((m) => m.size));
+  for (const [t, m] of [...cells]) if (m.size < best * 0.8) { cells.delete(t); const u = used.find((x) => x.year === new Date(t).getUTCFullYear()); if (u) Object.assign(u, { skipped: true, reason: `only ${m.size} areas vs ${best} in the best year (under 80%)` }); }
+  const story = ageingFromCells(cells, opts);
+  story.stats.columns = { layout: "census tables, wide", tables: used };
+  story.facts.snapshots = story.periods.slice();
+  return story;
+}
+export function buildAreaAgeing(rows, { regionOf = () => null, regions = [], minResidents = 1000 } = {}) {
+  const f = rows.fields.filter((x) => x !== "_id");
+  const pick = (re) => f.find((x) => re.test(x)) || null;
+  const yearC = pick(/^(year|yr|time|period)$|year/i), areaC = pick(/planning.?area|^pa$|^pln_area/i), ageC = pick(/age/i);
+  const subC = pick(/subzone|^sz$/i), sexC = pick(/^sex$|gender/i);
+  const valC = f.filter((x) => ![yearC, areaC, ageC, subC, sexC].includes(x)).find((x) => rows.records.slice(0, 200).filter((r) => toNumber(r[x]) != null).length > 150);
+  if (!yearC || !areaC || !ageC || !valC) throw new Error(`unexpected columns (need year, planning area, age and a count): ${f.join(",")}`);
+  const isTotal = (v) => v == null || /^(total|all|-|)$/i.test(String(v).trim());
+  const cells = new Map(); // year -> area -> { total, o65, u15, bands }
+  let subTotalRows = 0, used = 0;
+  const hasSubTotals = subC && rows.records.some((r) => isTotal(r[subC]));
+  const hasSexTotals = sexC && rows.records.some((r) => isTotal(r[sexC]));
+  for (const r of rows.records) {
+    if (subC && (hasSubTotals ? !isTotal(r[subC]) : false)) continue;
+    if (sexC && (hasSexTotals ? !isTotal(r[sexC]) : false)) continue;
+    if (isTotal(r[areaC]) || /total/i.test(String(r[areaC]))) continue;
+    const y = parsePeriod(r[yearC])?.t, v = toNumber(r[valC]);
+    if (y == null || v == null) continue;
+    const band = ageBand(r[ageC]);
+    if (!band) { subTotalRows++; continue; } // age totals: recomputed from the bands
+    const area = String(r[areaC]).trim().replace(/\s+/g, " ").toUpperCase();
+    if (!cells.has(y)) cells.set(y, new Map());
+    const c = cells.get(y).get(area) || { total: 0, o65: 0, u15: 0 };
+    c.total += v; if (band[0] >= 65) c.o65 += v; if (band[1] <= 14) c.u15 += v;
+    cells.get(y).set(area, c); used++;
+  }
+  const story = ageingFromCells(cells, { regionOf, regions, minResidents });
+  story.stats = { ...story.stats, columns: { yearC, areaC, ageC, subC, sexC, valC }, used, ageTotalsSkipped: subTotalRows, hasSubTotals, hasSexTotals };
+  return story;
+}
+/** cells: Map(yearT -> Map(AREA -> { total, o65, u15 })) -> the bubble story. */
+function ageingFromCells(cells, { regionOf = () => null, regions = [], minResidents = 1000 } = {}) {
+  const years = [...cells.keys()].sort((a, b) => a - b);
+  if (years.length < 2) throw new Error(`fewer than 2 years with age bands (${years.length})`);
+  const periods = years.map((t) => formatPeriod(t, "year"));
+  const areas = [...new Set(years.flatMap((t) => [...cells.get(t).keys()]))].sort();
+  const pretty = (a) => a.toLowerCase().replace(/(^|[\s/-])\w/g, (c) => c.toUpperCase());
+  const dropped = [];
+  const entities = areas.map((a) => {
+    const values = years.map((t) => { const c = cells.get(t).get(a); return c && c.total >= minResidents ? [+((c.o65 / c.total) * 100).toFixed(2), +((c.u15 / c.total) * 100).toFixed(2), c.total] : null; });
+    if (!values.some(Boolean)) { dropped.push(a); return null; }
+    const key = a.replace(/[^A-Z0-9]/g, "");
+    return { id: slugOf(a), label: pretty(a), values, group: regionOf(key) || "other" };
+  }).filter(Boolean);
+  const last = periods.length - 1;
+  const at = (e, i) => e.values[i];
+  const firstLast = entities.filter((e) => at(e, 0) && at(e, last));
+  const oldest = (i) => entities.filter((e) => at(e, i)).sort((p, q) => at(q, i)[0] - at(p, i)[0])[0];
+  const youngest = (i) => entities.filter((e) => at(e, i)).sort((p, q) => at(p, i)[0] - at(q, i)[0])[0];
+  const fastest = firstLast.map((e) => ({ label: e.label, a: at(e, 0)[0], b: at(e, last)[0], d: at(e, last)[0] - at(e, 0)[0] })).sort((p, q) => q.d - p.d);
+  const nat = (i) => { const t = entities.reduce((s, e) => s + (at(e, i)?.[2] || 0), 0), o = entities.reduce((s, e) => s + (at(e, i) ? (at(e, i)[0] / 100) * at(e, i)[2] : 0), 0); return t ? (o / t) * 100 : null; };
+  // First year (if any) in which more areas had more 65+ than under-15 residents than not.
+  let crossover = null;
+  for (let i = 0; i <= last; i++) { const xs = entities.filter((e) => at(e, i)); if (xs.length && xs.filter((e) => at(e, i)[0] > at(e, i)[1]).length > xs.length / 2) { crossover = periods[i]; break; } }
+  const used_ = new Set(entities.map((e) => e.group));
+  const items = [...regions.filter((r) => used_.has(r.id)), ...(used_.has("other") ? [{ id: "other", label: "Not mapped" }] : [])];
+  return {
+    slug: "area-ageing", kind: "bubble", periods, entities,
+    x: { label: "Residents aged 65 and over", unit: "% of residents", scale: "linear" },
+    y: { label: "Residents aged under 15", unit: "% of residents", scale: "linear" },
+    size: { constant: false, label: "Residents", unit: "", max: Math.max(...entities.flatMap((e) => e.values.filter(Boolean).map((v) => v[2]))) },
+    guides: [{ kind: "ratio", value: 1, label: "65+ = under-15" }],
+    groups: items.length ? { label: "URA planning region", items } : null,
+    facts: { from: periods[0], to: periods[last], areas: entities.length, national: [nat(0), nat(last)], oldest: { first: oldest(0)?.label, last: oldest(last) && { label: oldest(last).label, v: at(oldest(last), last)[0] } }, youngest: youngest(last) && { label: youngest(last).label, v: at(youngest(last), last)[0] }, fastest: fastest.slice(0, 3), crossover },
+    stats: { periods: periods.length, entities: entities.length, dropped },
+  };
+}
+
+// ---------- consumer prices by category ----------
+// CPI divisions (COICOP-style, as SingStat labels them); sub-items are left out so nothing is counted twice.
+const CPI_DIVISIONS = [
+  [/^all items$/i, "all"], [/^food$/i, "Food"], [/^clothing/i, "Clothing & footwear"], [/^housing|housing & utilities/i, "Housing & utilities"],
+  [/^household (durables|furnishing)|^furnishings/i, "Household durables & services"], [/^health/i, "Health care"], [/^transport$/i, "Transport"],
+  [/^communication|information & communication/i, "Communication"], [/^recreation/i, "Recreation & culture"], [/^education$/i, "Education"],
+  [/^miscellaneous/i, "Miscellaneous goods & services"],
+];
+export function cpiDivision(label) {
+  const l = String(label).trim().replace(/\s+/g, " ");
+  for (const [re, name] of CPI_DIVISIONS) if (re.test(l)) return name;
+  return null;
+}
+/**
+ * "Sixty years of prices": a bar race of CPI divisions. Views: the index (base year = 100) and
+ * the change from a year earlier (%). rows: { rows, title } (annual CPI by division, any layout).
+ */
+export function buildPrices({ rows, title }) {
+  const A = annualSeries(columnSeries(rows), { sum: false });
+  const labels = [...A.series.keys()];
+  const div = new Map(), skipped = [];
+  for (const l of labels) { const d = cpiDivision(l); if (d && !div.has(d)) div.set(d, l); else skipped.push(l); }
+  if (div.size < 5) throw new Error(`only ${div.size} CPI divisions among: ${labels.slice(0, 20).join(" | ")}`);
+  const allLabel = div.get("all"); div.delete("all");
+  const base = (String(title).match(/(\d{4})\s*(?:as base|=\s*100|base year)/i) || labels.join(" ").match(/(\d{4})\s*=\s*100/) || [])[1] || null;
+  // Start one year in: the first year has no "change from the year before" to draw.
+  const allYears = yearsOf(new Map([...div.values()].map((l) => [l, A.series.get(l)])));
+  const years = allYears.slice(1), prevYear = allYears[0];
+  const periods = years.map((t) => formatPeriod(t, "year"));
+  const yoy = (vals) => vals.map((v, i) => (i && v != null && vals[i - 1] ? +(((v / vals[i - 1]) - 1) * 100).toFixed(2) : null));
+  const entities = [...div].map(([name, l]) => {
+    const s0 = A.series.get(l), vals = years.map((t) => s0.get(t) ?? null);
+    return { id: slugOf(name), label: name, short: { "Miscellaneous goods & services": "Miscellaneous", "Household durables & services": "Household durables", "Clothing & footwear": "Clothing", "Recreation & culture": "Recreation", "Housing & utilities": "Housing" }[name], group: /food/i.test(name) ? "food" : /housing|transport/i.test(name) ? "big" : "other", v: { index: vals, yoy: yoy([s0.get(prevYear) ?? null, ...vals]).slice(1) } };
+  });
+  const allVals = allLabel ? years.map((t) => A.series.get(allLabel).get(t) ?? null) : null;
+  const allPrev = allLabel ? A.series.get(allLabel).get(prevYear) ?? null : null;
+  const last = periods.length - 1;
+  const firstWith = (vals) => vals.findIndex((v) => v != null);
+  const growth = entities.map((e) => { const i = firstWith(e.v.index); const a = e.v.index[i], b = e.v.index[last]; return i < 0 || b == null ? null : { label: e.label, at: periods[i], a, b, cagr: ((b / a) ** (1 / Math.max(1, last - i)) - 1) * 100 }; }).filter(Boolean).sort((p, q) => q.cagr - p.cagr);
+  const allYoy = allVals ? yoy([allPrev, ...allVals]).slice(1) : null;
+  const peak = allYoy ? allYoy.map((v, i) => [v, i]).filter(([v]) => v != null).sort((a, b) => b[0] - a[0])[0] : null;
+  const low = allYoy ? allYoy.map((v, i) => [v, i]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0])[0] : null;
+  return {
+    slug: "prices", kind: "barrace", periods, entities,
+    views: [
+      { id: "yoy", label: "Change in a year", axis: "Change in prices from the year before (%)", unit: "%", top: 12 },
+      { id: "index", label: "Index", axis: `Consumer price index (${base ? `${base} = 100` : "base year = 100"})`, unit: "", top: 12 },
+    ],
+    groups: { label: "Category", items: [{ id: "food", label: "Food" }, { id: "big", label: "Housing & transport" }, { id: "other", label: "Everything else" }] },
+    facts: { from: periods[0], to: periods[last], base, growth: { fastest: growth.slice(0, 2), slowest: growth.slice(-2).reverse() }, all: allVals ? { first: allVals[firstWith(allVals)], last: allVals[last], peak: peak && { at: periods[peak[1]], v: peak[0] }, low: low && { at: periods[low[1]], v: low[0] } } : null },
+    stats: { periods: periods.length, entities: entities.length, grain: A.from, allItems: allLabel || null, divisions: [...div].map(([n, l]) => `${n} <- ${l}`), skipped: skipped.slice(0, 40) },
+  };
+}

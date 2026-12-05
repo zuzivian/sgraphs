@@ -206,3 +206,27 @@ export function industryTable({ from = 1960, to = 2025 } = {}) {
   });
   return { records: recs, fields: ["_id", "DataSeries", ...years.map(String)] };
 }
+
+/** Residents by planning area, age group and sex, annual, long (with "Total" sex rows). */
+export function areaAgeTable({ from = 2011, to = 2025 } = {}) {
+  const areas = [["ANG MO KIO", 0.16, 170e3], ["BEDOK", 0.15, 280e3], ["BISHAN", 0.14, 88e3], ["BUKIT MERAH", 0.19, 150e3], ["PUNGGOL", 0.05, 190e3], ["SENGKANG", 0.06, 250e3], ["TAMPINES", 0.1, 260e3], ["QUEENSTOWN", 0.18, 100e3], ["WOODLANDS", 0.08, 250e3], ["JURONG WEST", 0.09, 260e3], ["TOA PAYOH", 0.18, 120e3], ["OUTRAM", 0.24, 18e3], ["TENGAH", 0.02, 500]];
+  const bands = ["0_to_4", "5_to_9", "10_to_14", "15_to_19", "20_to_24", "25_to_29", "30_to_34", "35_to_39", "40_to_44", "45_to_49", "50_to_54", "55_to_59", "60_to_64", "65_to_69", "70_to_74", "75_to_79", "80_to_84", "85_to_89", "90_and_over"];
+  const records = []; let id = 1;
+  for (let y = from; y <= to; y++) for (const [a, o0, pop] of areas) {
+    const t = (y - from) / (to - from), o = o0 + t * (a === "PUNGGOL" ? 0.03 : 0.09), u = Math.max(0.08, 0.2 - o * 0.5 - t * 0.03);
+    const p = a === "TENGAH" ? pop + t * 40e3 : pop * (1 + (a === "PUNGGOL" || a === "SENGKANG" ? t * 0.4 : t * 0.02));
+    for (const [k, b] of bands.entries()) {
+      const share = k < 3 ? u / 3 : k >= 13 ? o / 6 : (1 - u - o) / 10;
+      for (const sex of ["Males", "Females", "Total"]) records.push({ _id: id++, year: String(y), planning_area: a, age_group: b, sex, resident_count: String(Math.round(p * share * (sex === "Total" ? 1 : 0.5))) });
+    }
+    records.push({ _id: id++, year: String(y), planning_area: a, age_group: "Total", sex: "Total", resident_count: String(Math.round(p)) });
+  }
+  return { records, fields: ["year", "planning_area", "age_group", "sex", "resident_count"] };
+}
+/** CPI by division, annual, wide (2024 = 100), with sub-items that must not be double counted. */
+export function cpiTable({ from = 1961, to = 2025 } = {}) {
+  const years = []; for (let y = to; y >= from; y--) years.push(y);
+  const rows = [["All Items", 0.028], ["Food", 0.03], ["Food Excl Food Serving Services", 0.025], ["Clothing & Footwear", 0.008], ["Housing & Utilities", 0.035], ["Household Durables & Services", 0.012], ["Health Care", 0.032], ["Transport", 0.03], ["Communication", 0.004], ["Recreation & Culture", 0.02], ["Education", 0.04], ["Miscellaneous Goods & Services", 0.022], ["Private Road Transport", 0.035]];
+  const records = rows.map(([name, g], i) => ({ _id: i + 1, DataSeries: name, ...Object.fromEntries(years.map((y) => [String(y), (100 * (1 + g) ** (y - 2024) * (y === 1974 ? 1.12 : 1) * (y === 1986 && name === "Transport" ? 0.96 : 1)).toFixed(3)])) }));
+  return { records, fields: ["DataSeries", ...years.map(String)] };
+}
