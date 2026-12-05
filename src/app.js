@@ -12,6 +12,7 @@ import { FEATURED } from "./featured.js";
 import { renderStory, renderStoryShelf } from "./storypage.js";
 import { renderExplore, provenIds } from "./explore.js";
 import { renderTopics, renderTopic } from "./topicpage.js";
+import { renderMoves } from "./moves.js";
 import { annotate, surprisePool } from "./discover.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -155,6 +156,7 @@ function renderHome(r) {
       </section>
       <p class="status" id="status" role="status" aria-live="polite"></p>
       <div id="stories" class="shelves"></div>
+      <div id="moves" class="shelves"></div>
       <div id="shelves" class="shelves"></div>
       <section aria-labelledby="results-h" id="results-section"><h2 id="results-h" class="section-h"></h2><ol class="results" id="results"></ol></section>`;
     homeMounted = true;
@@ -190,6 +192,9 @@ function refreshHome() {
   // Topic pages re-render once the catalogue arrives (not on every progress page).
   if ((r.name === "topics" || r.name === "topic") && !state.loading) return render();
   if (r.name !== "home" || !$("#results")) return;
+  // Biggest moves + topic tiles: once the catalogue has loaded (sparks.json is a static file).
+  const mv = $("#moves");
+  if (mv && !state.loading && state.datasets.length && mv.dataset.n !== String(state.datasets.length)) { mv.dataset.n = String(state.datasets.length); renderMoves(mv, state.datasets); }
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
   // Featured shelves are the default; searching, filtering or "browse all" shows the list.

@@ -519,6 +519,7 @@ const TL = [
   { slug: "women-at-work", marks: ".pyr-bar", min: 24, text: /Overall, women's participation went from [\d.]+% in 1991 to [\d.]+% in 2025/, notice: /The biggest rise for women was at ages/, last: "2025", first: "1991" },
   { slug: "household-income", marks: ".lines-svg .line-dot", min: 8, text: /From 2000 to 2025, the 1st decile went from S\$[\d,]+ to S\$[\d,]+ \(up \d+%\)/, notice: /separate panels and scales/, last: "2025", first: "2000" },
   { slug: "industries", marks: ".race-row[visibility=visible]", min: 10, text: /was the largest industry in 1960; Manufacturing in 2025/, notice: /doesn't mean an industry shrank/, last: "2025", first: "1960" },
+  { slug: "prices", marks: ".race-row[visibility=visible]", min: 8, text: /Overall, prices rose [\d.]+% in 1974, the most in any year shown/, notice: /Bars to the left of the zero line/, last: "2025", first: "1962" },
   { slug: "climate", marks: ".hm-cell", min: 500, text: /The 1982–1991 years averaged [\d.]+ °C; 2016–2025 averaged [\d.]+ °C/, notice: /separate scales, never one axis/, last: "2026", first: "1982" },
 ];
 // Index of the current frame (the ageing slider is in years, so subtract its minimum).
@@ -616,7 +617,7 @@ test("story pages: screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
     await p.locator(".story-plot, .bubble-plot").first().focus();
     await p.keyboard.press("End");
     await p.waitForTimeout(300);
-    await storyShot(p, `${["trade-partners", "industries"].includes(slug) ? "prH" : slug === "household-income" ? "prF" : ["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
+    await storyShot(p, `${["area-ageing", "prices"].includes(slug) ? "prI" : ["trade-partners", "industries"].includes(slug) ? "prH" : slug === "household-income" ? "prF" : ["coe", "throughput", "women-at-work"].includes(slug) ? "prE" : "prB"}-after-story-${slug}-${width}`);
     assert.deepEqual(errors, []);
     await ctx.close();
   }
@@ -1012,4 +1013,65 @@ test("a pivot table with years as columns charts as lines, not as a record table
   assert.equal(await p.locator(".rec-views").count(), 0);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+// ---- Batch B ----
+test("story area-ageing: planning-area bubbles of 65+ vs under-15 shares, region legend", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["area-ageing"] });
+  await p.goto(BASE + "#/story/area-ageing");
+  await p.locator(".bubble-plot circle").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.match(await p.locator(".axis-label").first().textContent(), /Residents aged 65 and over \(% of residents\)/);
+  assert.match(await p.locator(".guides").textContent(), /65\+ = under-15/);
+  assert.ok(await p.locator(".group-legend .legend-item").count() >= 4);
+  assert.match(await p.locator("#story-narrative").textContent(), /The oldest area in 2025 was Outram/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story prices: falling prices draw left of a zero line", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["prices"] });
+  await p.goto(BASE + "#/story/prices");
+  await p.locator(".race-row").first().waitFor({ state: "attached", timeout: 15000 });
+  await p.locator(".race-svg .zero-line").waitFor({ state: "attached" });
+  assert.match(await p.locator(".axis-label").textContent(), /Change in prices from the year before/);
+  await p.getByRole("radio", { name: "Index" }).check();
+  assert.match(await p.locator(".axis-label").textContent(), /2024 = 100/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+const MOVE_SPARKS = (() => {
+  const base = [...Array(24)].map((_, i) => 100 + (i % 3));
+  return { builtAt: "2026-12-04", sparks: {
+    d_fx_cpi_wide: { label: "All items", from: "2020 Q1", to: "2026 Q2", points: [...base, 130] },
+    d_fx_rail_ridership: { label: "Daily ridership", from: "Jan 2025", to: "Nov 2026", points: [...base, 112] },
+    d_fx_rainfall: { label: "Rainfall", from: "Jan 2025", to: "Nov 2026", points: [...base, 101] },
+    d_fx_employment: { label: "Employment", from: "2000", to: "2009", points: [...base, 300] },
+  } };
+})();
+test("home: Biggest moves ranks by how unusual the latest change is; 'Updated this week' filters; topic tiles", async () => {
+  const { p, ctx, errors } = await page(1280);
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.route("**/sparks.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(MOVE_SPARKS) }));
+  await p.goto(BASE);
+  await p.locator(".move-card").first().waitFor({ timeout: 15000 });
+  const titles = await p.locator(".move-card .move-title").allTextContents();
+  assert.equal(titles.length, 2, titles.join(" | "));
+  assert.match(titles[0], /Consumer price index/);
+  assert.match(await p.locator(".move-card").first().textContent(), /up 2\d(\.\d)?% to 2026 Q2.*largest change in its last 24 steps/s);
+  assert.equal(await p.locator(".move-spark .now").count(), 2);
+  await p.getByRole("radio", { name: "Updated this week" }).check();
+  await p.waitForFunction(() => !document.querySelector(".move-card") || document.querySelectorAll(".move-card").length < 2, null, { timeout: 5000 });
+  assert.ok(await p.locator("#moves .topic-tile").count() >= 3);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("Batch B screenshots (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await page(width);
+    await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+    await p.route("**/sparks.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(MOVE_SPARKS) }));
+    await p.goto(BASE);
+    await p.locator(".move-card").first().waitFor({ timeout: 15000 });
+    await p.locator("#moves").screenshot({ path: `${process.env.SCREENSHOTS}/prI-after-moves-${width}.png` });
+    await ctx.close();
+  }
 });

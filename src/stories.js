@@ -290,6 +290,56 @@ export const STORIES = [
     sources: [],
     spotlight: (f) => f?.jump && { at: f.jump.at, hook: `${f.jump.at}: ${f.jump.label}'s share of the economy ${f.jump.d > 0 ? "jumped" : "fell"} ${Math.abs(f.jump.d).toFixed(1)} points in a single year.` },
   },
+  {
+    slug: "area-ageing",
+    topic: "population",
+    title: "Where Singapore is ageing",
+    kicker: "Neighbourhoods",
+    teaser: "Every planning area as a bubble: how many of its residents are 65 or over, and how many are children, year by year.",
+    entityLabel: "Planning area",
+    narrative: (f) => f && [
+      `Each bubble is a URA planning area. Left to right is the share of its residents aged 65 and over; bottom to top, the share under 15. Bubble area is how many residents live there.`,
+      f.national[0] != null ? `Across the areas shown, residents aged 65+ went from ${f.national[0].toFixed(1)}% in ${f.from} to ${f.national[1].toFixed(1)}% in ${f.to}.` : "",
+      f.oldest.last ? `The oldest area in ${f.to} was ${f.oldest.last.label} (${f.oldest.last.v.toFixed(1)}% aged 65+); the youngest, ${f.youngest.label} (${f.youngest.v.toFixed(1)}%).` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      `The diagonal line marks as many residents aged 65+ as under 15: areas to the right of it have more older residents than children.${f.crossover ? ` ${f.crossover === f.from ? `Already in ${f.from}` : `From ${f.crossover}`}, most areas were on that side.` : ""}`,
+      f.fastest.length ? `Fastest ageing, ${f.from} to ${f.to}: ${list(f.fastest.map((x) => `${x.label} (${x.a.toFixed(1)}% to ${x.b.toFixed(1)}%)`))}.` : "",
+      `New towns start young because families move in together, then age with them; an area's share can change because people move, not only because they get older.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      "Residents only (citizens and permanent residents), by where they live.",
+      "Areas with fewer than 1,000 residents in a year are left out that year, because their shares swing on a handful of people.",
+      "Colour is the area's URA planning region (Master Plan 2019).",
+    ],
+    sources: [],
+    spotlight: (f) => f?.oldest.last && { at: f.to, hook: `${f.to}: in ${f.oldest.last.label}, ${f.oldest.last.v.toFixed(1)}% of residents were 65 or over.` },
+  },
+  {
+    slug: "prices",
+    topic: "economy",
+    title: "Sixty years of prices",
+    kicker: "Prices",
+    teaser: "How fast prices rose, category by category, every year since the 1960s: food, housing, transport, education and more.",
+    entityLabel: "Category",
+    entityPlural: "categories",
+    narrative: (f) => f && [
+      `Each bar is a category of the consumer price index: how much its prices changed from the year before. Switch to "Index" to see the price level itself, where ${f.base || "the base year"} = 100.`,
+      f.all ? `Overall, prices rose ${f.all.peak.v.toFixed(1)}% in ${f.all.peak.at}, the most in any year shown${f.all.low.v < 0 ? `, and fell ${Math.abs(f.all.low.v).toFixed(1)}% in ${f.all.low.at}` : ""}.` : "",
+    ].filter(Boolean),
+    notice: (f) => f && [
+      f.growth.fastest.length ? `Fastest average rise since the first year with data: ${list(f.growth.fastest.map((g) => `${g.label} (${g.cagr.toFixed(1)}% a year since ${g.at})`))}. Slowest: ${list(f.growth.slowest.map((g) => `${g.label} (${g.cagr.toFixed(1)}% a year)`))}.` : "",
+      `Bars to the left of the zero line are categories whose prices fell that year.`,
+      `An index measures the price of the same basket over time; it doesn't say whether households spend more, only that the same things cost more.`,
+    ].filter(Boolean),
+    caveats: (f) => f && [
+      "The basket and its weights are updated every few years; the published index links them, so very old and very recent years compare slightly different baskets.",
+      "Categories are the CPI's top-level divisions only; sub-items are left out so nothing is counted twice.",
+      "Annual averages of the monthly index.",
+    ],
+    sources: [],
+    spotlight: (f) => f?.all && { at: f.all.peak.at, hook: `${f.all.peak.at}: consumer prices rose ${f.all.peak.v.toFixed(1)}% in a single year, the most since ${f.from}.` },
+  },
 ];
 
 export const storyBySlug = (slug) => STORIES.find((s) => s.slug === slug);

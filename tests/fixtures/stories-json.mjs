@@ -1,9 +1,9 @@
 // Story JSON built from SYNTHETIC tables with the real build-time builders, for e2e tests,
 // screenshots and local preview. Nothing here is real data.
 import { hdbTownTables } from "./hdb-towns-tables.mjs";
-import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable, incomeTables, tradeTables, industryTable } from "./story-tables.mjs";
-import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr, buildIncome, buildTrade, buildIndustry } from "../../src/storydata.js";
-import { REGIONS, mapTownRegions } from "../../src/regions.js";
+import { visitorTable, residentTable, climateTables, coeTable, throughputTables, lfprTable, incomeTables, tradeTables, industryTable, areaAgeTable, cpiTable } from "./story-tables.mjs";
+import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, townKey, buildCoe, buildThroughput, buildLfpr, buildIncome, buildTrade, buildIndustry, buildAreaAgeing, buildPrices } from "../../src/storydata.js";
+import { REGIONS, TOWN_REGION, mapTownRegions } from "../../src/regions.js";
 
 const builtAt = "2026-12-04T00:00:00Z";
 const src = (id, name, agency) => ({ id, name, agency });
@@ -33,5 +33,9 @@ export function storyFixtures({ sized = true } = {}) {
   tr.sources = [src("d_fx_exports", "Merchandise Exports By Region/Market, Annual (fixture)", "Singapore Department of Statistics"), src("d_fx_imports", "Merchandise Imports By Region/Market, Annual (fixture)", "Singapore Department of Statistics")];
   const ind = buildIndustry({ rows: industryTable(), title: "Gross Domestic Product At Current Prices, By Industry, Annual (fixture)" });
   ind.sources = [src("d_fx_gdp_industry", "Gross Domestic Product At Current Prices, By Industry, Annual (fixture)", "Singapore Department of Statistics")];
-  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf, inc, tr, ind].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
+  const ag = buildAreaAgeing(areaAgeTable(), { regionOf: (k) => TOWN_REGION[k] || null, regions: REGIONS });
+  ag.sources = [src("d_fx_area_age", "Resident Population by Planning Area, Age Group and Sex (fixture)", "Singapore Department of Statistics")];
+  const pr = buildPrices({ rows: cpiTable(), title: "Consumer Price Index (CPI), 2024 As Base Year, Annual (fixture)" });
+  pr.sources = [src("d_fx_cpi_annual", "Consumer Price Index (CPI), 2024 As Base Year, Annual (fixture)", "Singapore Department of Statistics")];
+  return Object.fromEntries([hdb, v, a, cl, coe, tp, lf, inc, tr, ind, ag, pr].map((s) => [s.slug, JSON.stringify({ ...s, builtAt })]));
 }

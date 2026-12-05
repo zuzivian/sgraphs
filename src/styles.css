@@ -433,3 +433,19 @@ select:disabled, input:disabled { opacity: .55; }
 .tile-meta { color: var(--ink-3); font-size: 0.85rem; }
 .tp-stories { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .tp-stories a { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--brand) 25%, var(--line)); background: var(--surface); color: var(--ink); text-decoration: none; }
+
+.race-svg .zero-line { stroke: var(--ink-2); stroke-width: 1; }
+
+/* ---------- biggest moves ---------- */
+.moves-shelf .shelf-head { flex-wrap: wrap; }
+.moves { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.move-card { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); color: var(--ink); text-decoration: none; box-shadow: var(--shadow); }
+.move-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.move-spark { display: block; width: 100%; height: 44px; }
+.move-spark .hist { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; }
+.move-spark .now { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
+.move-spark .now-dot { fill: var(--accent); }
+.move-title { font-weight: 600; line-height: 1.3; font-size: 0.95rem; }
+.move-what { font-size: 0.9rem; color: var(--ink-2); }
+.move-how { font-size: 0.82rem; color: var(--ink-3); }
+.moves-shelf .seg { flex: 0 0 auto; display: inline-flex; flex-direction: row; white-space: nowrap; }
