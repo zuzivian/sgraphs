@@ -134,27 +134,26 @@ function renderHome(r) {
   routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
   const q = r.params.get("q") || "";
   const agency = r.params.get("agency") || "";
-  document.title = "SGraphs · Singapore open data, charted";
+  document.title = "SGraphs · Watch Singapore change";
   if (!homeMounted || !$("#q")) {
     view.innerHTML = `
       <section class="hero">
-        <h1>Singapore’s open data, <em>charted</em>.</h1>
-        <p class="lede">Start with a few datasets worth a look, or search thousands of them and see each as a clean, shareable chart.</p>
-        <form class="searchbar" role="search" onsubmit="return false">
-          <label for="q" class="sr-only">Search datasets and agencies</label>
-          <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search datasets or agencies" />
-          <kbd aria-hidden="true">/</kbd>
-        </form>
-        <div class="filters">
-          <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
-          <a class="btn" href="#/explore" id="browse-all">Explore all datasets</a>
-          <a class="btn" href="#/topics" id="browse-topics">Browse by topic</a>
-          <label for="agency" class="agency-label">Agency</label>
-          <select id="agency"><option value="">All agencies</option></select>
+        <h1>Watch Singapore <em>change</em>.</h1>
+        <div class="hero-row">
+          <form class="searchbar" role="search" onsubmit="return false">
+            <label for="q" class="sr-only">Search datasets and agencies</label>
+            <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search datasets or agencies" />
+            <kbd aria-hidden="true">/</kbd>
+          </form>
+          <div class="hero-actions">
+            <button type="button" class="btn primary" id="surprise">Surprise me <span aria-hidden="true">✦</span></button>
+            <a class="btn" href="#/topics" id="browse-topics">Browse by topic</a>
+            <a class="all-link" href="#/explore" id="browse-all">All datasets <span aria-hidden="true">→</span></a>
+          </div>
         </div>
+        <p class="status hero-status" id="status" role="status" aria-live="polite"></p>
       </section>
-      <p class="status" id="status" role="status" aria-live="polite"></p>
       <div id="stories" class="shelves"></div>
       <div id="moves" class="shelves"></div>
       <div id="shelves" class="shelves"></div>
@@ -177,9 +176,7 @@ function renderHome(r) {
       clearTimeout(t);
       t = setTimeout(() => { const p = parseHash().params; input.value ? p.set("q", input.value) : p.delete("q"); setParams(p); refreshHome(); }, 60);
     });
-    $("#agency").addEventListener("change", (e) => {
-      const p = parseHash().params; e.target.value ? p.set("agency", e.target.value) : p.delete("agency"); setParams(p); refreshHome();
-    });
+
   }
   $("#q").value = q;
   refreshHome();
@@ -205,15 +202,9 @@ function refreshHome() {
   $("#browse-all").hidden = browsing;
 
   // agency options
-  const sel = $("#agency");
+  // The agency filter lives in Explore now; ?agency= links still filter the home results.
   const counts = new Map();
   for (const d of state.datasets) counts.set(d.agency, (counts.get(d.agency) || 0) + 1);
-  const agencies = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  if (sel.options.length !== agencies.length + 1) {
-    sel.innerHTML = `<option value="">All agencies (${state.datasets.length})</option>` +
-      agencies.map(([a, n]) => `<option value="${esc(a)}">${esc(a)} (${n})</option>`).join("");
-  }
-  sel.value = agency;
 
   // Deprecated datasets are left out of default search; ?deprecated=1 includes them.
   const withDep = r.params.get("deprecated") === "1";
@@ -225,7 +216,7 @@ function refreshHome() {
     heading = `${list.length === 80 ? "Top 80" : list.length} result${list.length === 1 ? "" : "s"} for “${esc(q)}”`;
   } else {
     list = pool.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, 30);
-    heading = agency ? `Recently updated from ${esc(agency)} · <a href="#/explore?agency=${encodeURIComponent(agency)}">explore all</a>` : "Recently updated";
+    heading = agency ? `Recently updated from ${esc(agency)} · <a href="#/explore?agency=${encodeURIComponent(agency)}">explore all</a> · <a href="#/">clear</a>` : "Recently updated";
   }
 
   const status = $("#status");
@@ -242,7 +233,7 @@ function refreshHome() {
     $("#more").onclick = loadMore;
   } else {
     const dep = state.deprecated?.length || 0;
-    status.innerHTML = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.` +
+    status.innerHTML = `${state.datasets.length.toLocaleString("en-SG")} chartable datasets from ${counts.size} agencies.<span class="status-all"> <a href="#/explore">All datasets →</a></span>` +
       (dep ? ` ${withDep ? `Including ${dep} deprecated. <a href="#/${depLink(false)}">Hide them</a>` : `${dep} deprecated hidden. <a href="#/${depLink(true)}">Show them</a>`}` : "");
   }
 

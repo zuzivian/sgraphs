@@ -666,7 +666,7 @@ const exCount = (p) => p.locator("#ex-status").textContent().then((t) => Number(
 test("explore: topic map drills into agencies; facets, sorts and search are instant and in the URL", async () => {
   const { p, ctx, errors } = await explorePage();
   await p.goto(BASE);
-  await p.getByRole("link", { name: "Explore all datasets" }).click();
+  await p.getByRole("link", { name: /^All datasets/ }).first().click();
   await p.waitForURL(/#\/explore$/);
   await p.locator(".tm-cell").first().waitFor({ timeout: 15000 });
   const live = SYN.datasets.filter((d) => (d.format === "CSV") && !d.deprecated).length;
@@ -1099,4 +1099,24 @@ test("home story shelf loads thumbnails lazily: only cards near the viewport fet
   assert.equal(new Set(reqs).size, Object.keys(STORY).length);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+test("home: Story of the week chart is above the fold and large; hero takes little of the first screen", async () => {
+  for (const [w, h] of [[1280, 800], [390, 844]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE);
+    await p.locator("#story-week .week-card svg").waitFor({ timeout: 15000 });
+    const m = await p.evaluate(() => ({ hero: document.querySelector(".hero").getBoundingClientRect(), chart: document.querySelector("#story-week .week-thumb svg").getBoundingClientRect(), card: document.querySelector("#story-week .week-card").getBoundingClientRect() }));
+    assert.equal(await p.locator(".hero h1").textContent(), "Watch Singapore change.");
+    assert.equal(await p.locator("#agency").count(), 0, "agency filter lives in Explore");
+    assert.ok(m.chart.bottom <= h, `${w}: week chart fully on the first screen (bottom ${Math.round(m.chart.bottom)} of ${h})`);
+    if (w >= 1000) {
+      assert.ok(m.hero.height <= h * 0.25, `hero (tagline + controls + status) is ${Math.round(m.hero.height)}px of ${h}`);
+      assert.ok(m.chart.width >= m.card.width * 0.6, `chart is ${Math.round((m.chart.width / m.card.width) * 100)}% of the card`);
+    } else assert.ok(m.chart.width >= m.card.width * 0.8, "full width on phones");
+    await ctx.close();
+  }
 });
