@@ -692,7 +692,8 @@ const ORD = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th
  * "1st - 10th" / "91st-100th" (percentile ranges), "Lowest 10%" and "Highest 10%". Pure.
  */
 export function decileOf(label) {
-  const l = String(label ?? "").toLowerCase().trim();
+  // "1st (Lowest)", "10th (Highest)": the note in brackets is dropped before matching.
+  const l = String(label ?? "").toLowerCase().trim().replace(/\s*\([^)]*\)\s*$/, "").trim();
   let m;
   if ((m = l.match(/(\d+)(?:st|nd|rd|th)?\s*(?:-|–|to)\s*(\d+)(?:st|nd|rd|th)?/))) {
     const lo = +m[1], hi = +m[2];

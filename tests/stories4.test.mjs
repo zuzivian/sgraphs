@@ -135,3 +135,14 @@ test("income: years as columns, deciles as rows labelled in a 'Dollar' column (d
   assert.equal(s.panels[0].series[0].values[0], 1000);
   assert.equal(s.facts.deciles.length, 10);
 });
+test("income: the real 2000-2025 table's labels ('1st (Lowest)' … '10th (Highest)', plus Total)", () => {
+  const labels = ["Total", "1st (Lowest)", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th (Highest)"];
+  assert.deepEqual(labels.map(decileOf), [null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const years = [...Array(26)].map((_, i) => String(2000 + i));
+  const records = labels.map((l, i) => ({ _id: i + 1, Dollar: l, ...Object.fromEntries(years.map((y, k) => [y, String((i || 5.5) * 1000 + k * 30)])) }));
+  const s = buildIncome({ rows: { fields: ["Dollar", ...years], records }, title: "Average Monthly Household Employment Income (Including Employer CPF Contributions) Among Resident Employed Households by Deciles, 2000-2025" });
+  assert.equal(s.facts.deciles.length, 10);
+  assert.equal(s.periods[0], "2000"); assert.equal(s.periods.at(-1), "2025");
+  assert.equal(s.panels[0].series[0].values[0], 1000, "1st (Lowest) is decile 1");
+  assert.equal(s.facts.deciles[9].first, 10000, "10th (Highest) is decile 10");
+});
