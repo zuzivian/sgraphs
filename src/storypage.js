@@ -36,7 +36,7 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
   root.innerHTML = `
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
       <div class="story-week" id="story-week" hidden></div>
-      <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
+      <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated · <a href="#/year" class="tm-link">Time machine: every story in one year <span aria-hidden="true">→</span></a></p></div>
       <ul class="story-row" role="list">${storyCards(STORIES)}</ul>
     </section>`;
   fillStoryCards(root, { signal });
@@ -334,7 +334,7 @@ function walkthrough(root, chart, moments, d, story) {
   ol.className = "steps";
   ol.setAttribute("aria-label", `Walk-through: ${n} moments`);
   ol.innerHTML = `<li class="step intro"><div class="step-card"><p class="step-k">Walk-through · ${n} moments</p><p>Step through the story and the chart follows: <span class="if-v">scroll down</span><span class="if-r">swipe the cards</span>.</p></div></li>`
-    + moments.map((m, k) => `<li class="step" data-i="${k}"><div class="step-card"><p class="step-k"><span class="step-n">${k + 1} of ${n}</span> <strong class="step-at">${esc(m.at)}</strong></p><p>${esc(m.text)}</p><button type="button" class="btn small step-share" data-share="${k}" aria-label="Share moment ${k + 1}: ${esc(m.at)}">Share <span aria-hidden="true">↗</span></button></div></li>`).join("")
+    + moments.map((m, k) => `<li class="step" data-i="${k}"><div class="step-card"><p class="step-k"><span class="step-n">${k + 1} of ${n}</span> <strong class="step-at">${esc(m.at)}</strong></p><p>${esc(m.text)}</p>${/\b(1[89]|20)\d\d\b/.test(m.at) ? `<a class="step-year" href="#/year/${m.at.match(/\b(1[89]|20)\d\d\b/)[0]}">Singapore in ${m.at.match(/\b(1[89]|20)\d\d\b/)[0]} <span aria-hidden="true">→</span></a>` : ""}<button type="button" class="btn small step-share" data-share="${k}" aria-label="Share moment ${k + 1}: ${esc(m.at)}">Share <span aria-hidden="true">↗</span></button></div></li>`).join("")
     + `<li class="step end"><div class="step-card"><p class="step-k">Your turn</p><p>Every period is in the chart: press Play, drag the slider, or focus the chart and use the arrow keys.</p><button type="button" class="btn small" data-act="play">Watch it all from ${esc(d.periods[0])} <span aria-hidden="true">▶</span></button></div></li>`;
   const nav = document.createElement("div");
   nav.className = "rail-nav";
@@ -364,6 +364,9 @@ function walkthrough(root, chart, moments, d, story) {
   // The current moment is in the URL (?step=N, 1-based), so the address bar always shares it.
   const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
   const syncUrl = (li) => {
+    // Only while this story is still the page: a link just followed (render pending, e.g. during
+    // a view transition) must not be overwritten.
+    if (!location.hash.startsWith(`#/story/${story.slug}`)) return;
     const q = params();
     if (li.dataset.i != null) q.set("step", String(Number(li.dataset.i) + 1)); else q.delete("step");
     const qs = q.toString();

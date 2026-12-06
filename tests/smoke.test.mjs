@@ -1591,3 +1591,86 @@ test("Reduce motion fits the header at 390 with a visible icon and a constant ac
   assert.equal(await p.getByRole("button", { name: "Reduce motion" }).getAttribute("aria-pressed"), "true");
   await ctx.close();
 });
+
+// ---- Time machine ----
+test("time machine: every story in one year, facts from that year, honest gaps, shareable year", async () => {
+  const { STORIES } = await import("../src/stories.js");
+  const { yearIndex, yearFact } = await import("../src/timemachine.js");
+  const { p, ctx, errors, api } = await storyPage();
+  await p.goto(BASE + "#/year/2020");
+  await p.locator(".tm-tile .story-thumb svg").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#tm-year").textContent(), "2020");
+  assert.equal(await p.locator(".tm-tile").count(), STORIES.length);
+  const with2020 = STORIES.filter((s) => yearIndex(JSON.parse(STORY[s.slug]), 2020) >= 0).length;
+  assert.equal(await p.locator("#tm-count").textContent(), `${with2020} of 12 stories have 2020 data.`);
+  for (const s of STORIES) {
+    const d = JSON.parse(STORY[s.slug]), i = yearIndex(d, 2020), li = p.locator(`.tm-tile[data-slug="${s.slug}"]`);
+    if (i < 0) { assert.equal(await li.locator(".tm-at").textContent(), "No data for 2020"); continue; }
+    assert.equal(await li.locator(".tm-at").textContent(), `Showing ${d.periods[i]}`);
+    assert.equal(await li.locator(".tm-fact").textContent(), yearFact(s, d, i));
+    assert.equal(await li.locator(".tm-open").getAttribute("href"), `#/story/${s.slug}?at=${encodeURIComponent(d.periods[i])}`);
+  }
+  // A year before most stories: they say so, with their own span; nothing carried over.
+  await p.locator("#tm-range").fill("1985");
+  await p.waitForFunction(() => location.hash === "#/year/1985");
+  assert.equal(await p.locator("#tm-year").textContent(), "1985");
+  const hdb = p.locator('.tm-tile[data-slug="hdb-towns"]');
+  assert.equal(await hdb.locator(".tm-at").textContent(), "No data for 1985");
+  assert.equal(await hdb.locator(".tm-fact").textContent(), "This story covers 2008–2026.");
+  assert.equal(await hdb.locator(".story-thumb").isHidden(), true);
+  assert.match(await p.locator("#tm-live").textContent(), /^1985: \d+ of 12 stories have 1985 data\.$/);
+  assert.match(await p.locator("#tm-count").textContent(), /^\d+ of 12 stories have 1985 data\.$/);
+  // The slider only offers years where at least 4 stories have data.
+  assert.equal(await p.locator("#tm-range").getAttribute("min"), "1982");
+  assert.equal(await p.locator("#tm-lo").textContent(), "1982");
+  // Steps and ends.
+  await p.getByRole("button", { name: "Next year" }).click();
+  assert.equal(await p.locator("#tm-year").textContent(), "1986");
+  await p.locator("#tm-range").fill("2026");
+  assert.equal(await p.getByRole("button", { name: "Next year" }).isDisabled(), true);
+  // Open at: lands on the story paused at that period.
+  await p.locator('.tm-tile[data-slug="coe"] .tm-open').click();
+  await p.waitForURL(/#\/story\/coe\?at=Oct%202026/);
+  assert.equal(api(), 0, "no API calls");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("time machine: Play through the years advances and stops; Reduce motion stops it; bad years fall back", async () => {
+  const { p, ctx, errors } = await storyPage();
+  await p.goto(BASE + "#/year/2023");
+  await p.locator(".tm-tile .story-thumb svg").first().waitFor({ timeout: 15000 });
+  const play = p.locator("#tm-play");
+  await play.click();
+  assert.equal(await play.getAttribute("aria-pressed"), "true");
+  await p.waitForFunction(() => document.querySelector("#tm-year").textContent === "2026", null, { timeout: 8000 });
+  await p.waitForFunction(() => document.querySelector("#tm-play").getAttribute("aria-pressed") === "false", null, { timeout: 4000 });
+  // From the end it starts again at the first year; Reduce motion stops it.
+  await play.click();
+  await p.waitForFunction(() => document.querySelector("#tm-year").textContent === "1982");
+  await p.getByRole("button", { name: "Reduce motion" }).click();
+  assert.equal(await play.getAttribute("aria-pressed"), "false");
+  const y = await p.locator("#tm-year").textContent();
+  await p.waitForTimeout(1000);
+  assert.equal(await p.locator("#tm-year").textContent(), y);
+  // A deep link before the offered years snaps to the nearest one and says so.
+  await p.goto(BASE + "#/year/1965");
+  await p.waitForFunction(() => location.hash === "#/year/1982");
+  assert.match(await p.locator("#tm-snap").textContent(), /^1965 isn't offered: the time machine covers 1982–2026, the years in which at least 4 stories have data\. Showing 1982, the nearest\.$/);
+  assert.equal(await p.locator("#tm-count").textContent(), "4 of 12 stories have 1982 data.");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("time machine is reachable from the home shelf and from walk-through moments", async () => {
+  const { p, ctx } = await storyPage();
+  await p.goto(BASE);
+  await p.getByRole("link", { name: /Time machine: every story in one year/ }).click();
+  await p.waitForURL(/#\/year\/2025$/);
+  await p.goto(BASE + "#/story/visitors-recovery?step=2");
+  await p.locator('.step[data-i="1"].active').waitFor();
+  await p.locator('.step[data-i="1"] .step-year').click();
+  await p.waitForURL(/#\/year\/2020$/);
+  await p.locator("#tm-year").filter({ hasText: "2020" }).waitFor();
+  await ctx.close();
+});

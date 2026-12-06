@@ -52,7 +52,9 @@ const toParams = (f) => {
  * Render (or refresh) the explore page into `view`. `all` is every dataset (deprecated included);
  * `status` is a short line about the catalogue (loading / partial / complete).
  */
+let latest = null; // the newest renderExplore arguments (a late sparkline load re-renders with these)
 export function renderExplore(view, all, params, { status = "", go } = {}) {
+  latest = { view, all, status, go };
   const f = readFilters(params);
   // Listeners are attached once, so always merge into the filters in the URL right now.
   const current = () => readFilters(new URLSearchParams(location.hash.split("?")[1] || ""));
@@ -98,7 +100,9 @@ export function renderExplore(view, all, params, { status = "", go } = {}) {
     view.querySelector("#ex-dep").addEventListener("change", (e) => set({ deprecated: e.target.checked }));
     view.querySelectorAll("input[name=ex-view]").forEach((r) => r.addEventListener("change", () => set({ view: r.value })));
     document.title = "Explore · SGraphs";
-    loadSparks().then(() => { if (view.querySelector("#explore")) renderExplore(view, all, new URLSearchParams(location.hash.split("?")[1] || ""), { status, go }); });
+    // Once sparklines arrive, redraw with the newest catalogue and status (not the ones captured
+    // at mount: the catalogue may have finished loading in between).
+    loadSparks().then(() => { const l = latest; if (l?.view.querySelector("#explore")) renderExplore(l.view, l.all, new URLSearchParams(location.hash.split("?")[1] || ""), { status: l.status, go: l.go }); });
   }
   const $ = (s) => view.querySelector(s);
   if (document.activeElement !== $("#ex-q")) $("#ex-q").value = f.q;

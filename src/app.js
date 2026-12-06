@@ -82,6 +82,8 @@ function parseHash() {
   if (st) return { name: "story", slug: st[1], params };
   if (/^\/explore\/?$/.test(path)) return { name: "explore", params };
   if (/^\/topics\/?$/.test(path)) return { name: "topics", params };
+  const yr = path.match(/^\/year(?:\/(\d{4}))?\/?$/);
+  if (yr) return { name: "year", year: yr[1] ? Number(yr[1]) : null, params };
   const tp = path.match(/^\/topic\/([\w-]+)/);
   if (tp) return { name: "topic", id: tp[1], params };
   const m = path.match(/^\/d\/([\w-]+)/);
@@ -114,10 +116,12 @@ let storyCleanup = null;
 function render() {
   const r = parseHash();
   storyCleanup?.(); storyCleanup = null;
-  if (r.name === "story") {
+  if (r.name === "story" || r.name === "year") {
     homeMounted = false; homeCtl?.abort(); routeCtl?.abort(); chartCleanup?.(); chartCleanup = null;
     const ctl = (routeCtl = new AbortController());
-    renderStory(view, r.slug, { signal: ctl.signal }).then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
+    // The time machine loads only when opened, so it adds nothing to the first load.
+    const go = r.name === "story" ? renderStory(view, r.slug, { signal: ctl.signal }) : import("./timemachine.js").then((m) => (ctl.signal.aborted ? () => {} : m.renderYear(view, r.year, { signal: ctl.signal })));
+    go.then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
   } else if (r.name === "dataset") renderDataset(r);
   else if (r.name === "explore") renderExploreRoute(r);
   else if (r.name === "topics" || r.name === "topic") {
