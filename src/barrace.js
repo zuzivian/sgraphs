@@ -66,7 +66,7 @@ export function mountBarRace(root, data, opts = {}) {
     let start = keepLabel ? labels.indexOf(keepLabel) : -1;
     if (start < 0) start = 0;
     tl = mountTimeline(wrap, {
-      labels, start, msPerPeriod: opts.msPerPeriod ?? 140, autoplay: opts.autoplay !== false && !tlMounted,
+      labels, start, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay !== false && !tlMounted,
       describe: `${opts.describe || "Bar race"} (${V.label} view)`,
       extraControls: `<span class="seg" role="radiogroup" aria-label="Measure">${Object.entries(views).map(([k, v]) => `<label><input type="radio" name="race-mode-${opts.id || "r"}" value="${k}"${k === mode ? " checked" : ""}><span>${esc(v.label)}</span></label>`).join("")}</span>`,
     });
@@ -142,14 +142,16 @@ export function mountBarRace(root, data, opts = {}) {
       const y = M.t + rank * rowH;
       if (y > M.t + (n - 0.5) * rowH) { gg.setAttribute("visibility", "hidden"); continue; }
       gg.setAttribute("visibility", "visible");
+      // The whole row moves as one (a transform); its parts sit at row-relative positions.
+      gg.setAttribute("transform", `translate(0 ${(y - M.t).toFixed(1)})`);
       gg.setAttribute("opacity", String(a == null || b == null ? Math.max(0.15, 1 - Math.abs((a == null ? 1 - t : t))) : 1));
       const z = X(0), xe = X(v), w = Math.max(1, Math.abs(xe - z));
-      r.setAttribute("y", y + 4); r.setAttribute("x", Math.min(z, xe).toFixed(1)); r.setAttribute("width", w.toFixed(1));
+      r.setAttribute("y", M.t + 4); r.setAttribute("x", Math.min(z, xe).toFixed(1)); r.setAttribute("width", w.toFixed(1));
       r.classList.toggle("active", hover === e);
       gg.classList.toggle("dim", Boolean(groupsOn.size && !groupsOn.has(e.group) && hover !== e));
-      name.setAttribute("y", y + rowH / 2);
-      val.setAttribute("x", (Math.max(z, xe) + 6).toFixed(1)); val.setAttribute("y", y + rowH / 2); val.textContent = V.fmt(v);
-      over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (xe - 4).toFixed(1)); over.setAttribute("y", y + rowH / 2);
+      name.setAttribute("y", M.t + rowH / 2);
+      val.setAttribute("x", (Math.max(z, xe) + 6).toFixed(1)); val.setAttribute("y", M.t + rowH / 2); val.textContent = V.fmt(v);
+      over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (xe - 4).toFixed(1)); over.setAttribute("y", M.t + rowH / 2);
     }
     if (hover) showTip(hover, Math.round(f));
     renderTable(Math.round(f));

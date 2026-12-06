@@ -4,6 +4,7 @@
 //         size: { constant: true } | { constant: false, label, unit, max } }
 // When sized, bubble AREA is proportional to the size value (radius ∝ √value).
 import { reducedMotion, onMotionChange } from "./motion.js";
+import { periodMs, playhead } from "./motiontokens.js";
 import { niceTicks, formatNumber } from "./parse.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -89,7 +90,9 @@ export const HIGHLIGHT_COLOURS = ["#1b2326", "#b83a4b", "#6a4ce2"];
  */
 export function mountBubble(root, data, opts = {}) {
   const reduce = () => reducedMotion();
-  const msPer = opts.msPerPeriod ?? 450;
+  // One period = one calm eased step (motiontokens, by grain).
+  const msPer = opts.msPerPeriod ?? periodMs(data.periods);
+  const head = playhead({ N: data.periods.length, stepMs: msPer });
   const N = data.periods.length;
   let f = 0, playing = false, raf = 0, lastTs = 0, stepTimer = 0;
   let hovered = null;
@@ -334,9 +337,9 @@ export function mountBubble(root, data, opts = {}) {
   }
   function frame(ts) {
     if (!playing) return;
-    const dt = lastTs ? ts - lastTs : 0;
+    const dt = lastTs ? Math.min(100, ts - lastTs) : 0;
     lastTs = ts;
-    f = Math.min(N - 1, f + dt / msPer);
+    f = head.advance(dt);
     draw();
     if (f >= N - 1) return pause();
     raf = requestAnimationFrame(frame);
@@ -348,9 +351,9 @@ export function mountBubble(root, data, opts = {}) {
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
     if (reduce()) {
       // Reduced motion: step one period at a time, no tweening.
-      const tick = () => { if (!playing) return; setPeriod(Math.round(f) + 1); if (f >= N - 1) return pause(); stepTimer = setTimeout(tick, Math.max(700, msPer * 2)); };
-      stepTimer = setTimeout(tick, Math.max(700, msPer * 2));
-    } else { lastTs = 0; raf = requestAnimationFrame(frame); }
+      const tick = () => { if (!playing) return; setPeriod(Math.round(f) + 1); if (f >= N - 1) return pause(); stepTimer = setTimeout(tick, Math.max(700, msPer)); };
+      stepTimer = setTimeout(tick, Math.max(700, msPer));
+    } else { lastTs = 0; head.reset(f); raf = requestAnimationFrame(frame); }
   }
   function pause() {
     playing = false;

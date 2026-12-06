@@ -1,3 +1,5 @@
+import { MOTION, easeInOut, keyframes } from "./motiontokens.js";
+
 // Small-motion helpers: one requestAnimationFrame loop drives every animated thumbnail, and only
 // while it is on screen and the tab is visible. Motion is off when the system asks for reduced
 // motion, when the reader pauses it (the header's "Reduce motion", remembered in this browser), or
@@ -26,8 +28,8 @@ export function onMotionChange(fn) {
   document.addEventListener("sgraphs:motion", h);
   return () => document.removeEventListener("sgraphs:motion", h);
 }
-/** The one easing used across the UI (also in CSS as --ease). */
-export const ease = (t) => 1 - Math.pow(1 - t, 3);
+/** Ease out, for things settling into place (tokens in motiontokens.js; CSS: --ease). */
+export { easeOut as ease, easeInOut } from "./motiontokens.js";
 
 const players = new Set();
 let raf = 0, lastTs = 0;
@@ -56,38 +58,57 @@ const observe = (el, p) => {
 };
 
 /**
- * Play a period animation on `el`: draw(f) is called with a fractional period index.
- * opts: { from = 0, to, perSecond = 8, loop = true, holdMs = 1800, onSettle(f), fps = 25, steps = 4 }.
- * Redraws at most `fps` times a second and only when the picture changes: `steps` per period (4
- * for pictures that glide between periods, 1 for ones that only change at whole periods).
- * Returns { scrubTo(f), resume(), stop(), get f }. With motion off it draws `to` (and settles).
+ * Play a period animation on `el`: draw(f) is called every frame with a fractional period index.
+ * The playhead eases (in-out) from keyframe to keyframe, `stepMs` each; the keyframes are real
+ * periods from `from` to `to` (motiontokens.keyframes), and the values in between glide through
+ * every real period on the way. Time-based, so speed doesn't depend on the frame rate.
+ * opts: { from = 0, to, frames, stepMs, loop = true, holdMs, onSettle(f) }. A loop rests on its
+ * last frame, then fades out and back in at the start (no jump). Returns { scrubTo(f), resume(),
+ * stop(), get f }. With motion off it draws `to` (and settles).
  */
-export function playPeriods(el, draw, { from = 0, to, perSecond = 8, loop = true, holdMs = 1800, onSettle, fps = 25, steps = 4 } = {}) {
-  let f = reducedMotion() ? to : from, hold = 0, scrubbing = false, drawn = -1, since = Infinity;
-  const minMs = 1000 / fps;
-  const settle = () => { f = to; drawn = to; draw(to); onSettle?.(to); p.done = true; };
+export function playPeriods(el, draw, { from = 0, to, frames = null, stepMs = MOTION.thumbStepMs, loop = true, holdMs = MOTION.thumbHoldMs, onSettle } = {}) {
+  const ks = frames || keyframes(from, to);
+  let f = reducedMotion() ? to : ks[0], a = f, kb = 1, el_ = 0, hold = 0, scrubbing = false, rewinding = false;
+  const settle = () => { f = to; a = to; kb = ks.length; draw(to); onSettle?.(to); p.done = true; };
+  const restart = () => {
+    // Fade out, jump to the start unseen, fade back in.
+    rewinding = true;
+    el.classList.add("rewind");
+    setTimeout(() => { f = a = ks[0]; kb = 1; el_ = 0; hold = 0; draw(f); el.classList.remove("rewind"); rewinding = false; }, MOTION.uiMs + 60);
+  };
   const p = {
     visible: false, done: false,
     step(dt) {
-      if (scrubbing) return;
-      since += dt;
-      if (f >= to) {
-        if (!loop) { settle(); return; }
-        hold += dt; if (hold < holdMs) return; hold = 0; f = from;
-      } else f = Math.min(to, f + (dt / 1000) * perSecond);
-      const q = f >= to ? to : Math.floor(f * steps) / steps;
-      if (q !== drawn && (since >= minMs || f >= to)) { drawn = q; since = 0; draw(q); }
+      if (scrubbing || rewinding) return;
+      if (kb >= ks.length) {
+        if (!loop) { if (!p.done) settle(); return; }
+        hold += dt; if (hold >= holdMs) restart();
+        return;
+      }
+      el_ += dt;
+      const t = Math.min(1, el_ / stepMs);
+      f = a + (ks[kb] - a) * easeInOut(t);
+      draw(f);
+      if (t >= 1) { a = ks[kb]; kb++; el_ = 0; if (kb >= ks.length && !loop) settle(); }
     },
     settle,
     // Motion back on: loops start again; a one-shot (loop: false) stays where it settled.
-    unsettle() { if (loop && p.done) { p.done = false; f = from; hold = 0; } },
+    unsettle() { if (loop && p.done) { p.done = false; f = a = ks[0]; kb = 1; el_ = 0; hold = 0; } },
   };
   players.add(p);
   observe(el, p);
-  if (reducedMotion()) settle();
+  if (reducedMotion()) settle(); else draw(f);
   return {
-    scrubTo(x) { scrubbing = true; f = Math.max(0, Math.min(to, x)); drawn = f; draw(f); },
-    resume() { scrubbing = false; if (reducedMotion()) { settle(); return; } if (loop || f < to) p.done = false; wake(); },
+    scrubTo(x) { scrubbing = true; f = Math.max(0, Math.min(to, x)); draw(f); },
+    resume() {
+      scrubbing = false;
+      if (reducedMotion()) { settle(); return; }
+      // Carry on from where the pointer left it, easing to the next keyframe.
+      a = f; kb = ks.findIndex((k) => k > f + 1e-6); el_ = 0; hold = 0;
+      if (kb < 0) kb = ks.length;
+      if (loop || kb < ks.length) p.done = false;
+      wake();
+    },
     stop() { players.delete(p); io?.unobserve(el); },
     get f() { return f; },
   };

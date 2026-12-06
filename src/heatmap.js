@@ -28,7 +28,7 @@ export function mountHeatmap(root, data, opts = {}) {
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="hm-table"></div>`; root.appendChild(table);
   const N = data.periods.length;
-  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod ?? 260, autoplay: opts.autoplay, tween: false, start: opts.start ?? 0, describe: opts.describe || "Calendar heatmap" });
+  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, start: opts.start ?? 0, describe: opts.describe || "Calendar heatmap" });
   const scales = data.panels.map((p) => {
     if (p.scale === "diverging") { const d = divDomain(p.values); return { color: (v) => ramp(DIV, (v + d) / (2 * d)), lo: -d, hi: d, stops: DIV, fmt: (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}` }; }
     const hi = Math.max(...p.values.flat().filter((v) => v != null));
@@ -92,9 +92,16 @@ export function mountHeatmap(root, data, opts = {}) {
   }
   tl.onDraw((f) => {
     if (!W || !parts) parts = build();
-    const cur = Math.round(f);
+    const cur = Math.round(f), base = Math.floor(f), frac = f - base;
     for (const { rows, mark, ch, T } of parts.panels) {
-      rows.forEach((cells, i) => { const show = i <= cur ? "visible" : "hidden"; if (cells[0].getAttribute("visibility") !== show) cells.forEach((c) => c.setAttribute("visibility", show)); });
+      rows.forEach((cells, i) => {
+        const op = i <= base ? 1 : i === base + 1 ? frac : 0, show = op > 0 ? "visible" : "hidden";
+        if (cells[0].getAttribute("visibility") !== show) cells.forEach((c) => c.setAttribute("visibility", show));
+        const o = op.toFixed(2);
+        if (cells[0].getAttribute("opacity") !== o) cells.forEach((c) => c.setAttribute("opacity", o));
+      });
+      // The year marker glides with the playhead.
+      mark.setAttribute("transform", `translate(0 ${((f - cur) * ch).toFixed(2)})`);
       mark.setAttribute("y", T + cur * ch - 0.5);
     }
     const t = data.panels.find((p) => p.id === "temp"), r = data.panels.find((p) => p.id === "rain");
