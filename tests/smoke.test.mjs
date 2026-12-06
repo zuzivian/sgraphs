@@ -1248,6 +1248,9 @@ test("walk-through (wide): sticky chart, steps scroll beside it and glide the ch
   // The last card hands the chart back: it sets nothing, and its button plays from the start.
   await p.locator(".step.end").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - innerHeight / 2 + 40));
   await p.locator(".step.end.active").waitFor();
+  // Let the card finish sliding in: Playwright re-scrolls a moving target before clicking, which
+  // would move a different step to the middle of the screen.
+  await p.waitForFunction(() => document.querySelector(".step.end .step-card").getAnimations().length === 0);
   await p.getByRole("button", { name: /Watch it all from Jan 2008/ }).click();
   await p.waitForFunction(() => document.querySelector("#story-chart .play").getAttribute("aria-pressed") === "true");
   assert.deepEqual(errors, []);
@@ -1320,4 +1323,109 @@ test("walk-through recordings at 1280 and 390 (only with SCREENSHOTS)", { skip: 
     await p.screenshot({ path: `${process.env.SCREENSHOTS}/prN-walkthrough-${width}.png` });
     await ctx.close();
   }
+});
+
+// ---- exploration hooks ----
+test("dataset page: 'You might also like' lists related datasets and the topic's stories", async () => {
+  const { p, ctx, errors } = await explorePage();
+  await p.goto(BASE + "#/d/d_syn0001");
+  const box = p.locator("#related");
+  await box.locator(".related-list .card").first().waitFor({ timeout: 15000 });
+  assert.equal(await box.locator("h2").textContent(), "You might also like");
+  const hrefs = await box.locator(".related-list .card").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  assert.ok(hrefs.length >= 2 && hrefs.length <= 4, hrefs.join());
+  assert.ok(hrefs.every((h) => /^#\/d\/d_syn\d+$/.test(h) && h !== "#/d/d_syn0001"), hrefs.join());
+  // Housing topic: its stories are offered too.
+  assert.ok(await box.getByRole("link", { name: "HDB towns, priced and rented" }).count());
+  await box.locator(".related-list .card").first().click();
+  await p.waitForURL((u) => String(u).endsWith(hrefs[0]));
+  await p.locator("#related .related-list .card").first().waitFor({ timeout: 15000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("story page: 'Explore the data behind this story' links each source dataset and the topic", async () => {
+  const { p, ctx, errors } = await storyPage({ only: ["throughput"] });
+  await p.goto(BASE + "#/story/throughput");
+  const box = p.locator("#story-data");
+  await box.locator(".card").first().waitFor({ timeout: 15000 });
+  const d = JSON.parse(STORY.throughput);
+  const hrefs = await box.locator(".card").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  assert.deepEqual(hrefs, d.sources.map((s) => `#/d/${s.id}`));
+  assert.equal(await box.getByRole("link", { name: /More on transport/ }).getAttribute("href"), "#/topic/transport");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("surprise me: a reel of titles lands on the pick; the landing page offers another; reduced motion goes straight there", async () => {
+  {
+    const { p, ctx, errors } = await explorePage();
+    await p.goto(BASE);
+    await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: /Surprise me/ }).click();
+    const reel = p.locator(".surprise-reel");
+    await reel.waitFor();
+    assert.equal(await reel.getAttribute("aria-hidden"), "true");
+    const first = await reel.textContent();
+    await p.waitForURL(/#\/d\//);
+    const id = p.url().split("#/d/")[1];
+    assert.ok(first.length > 3);
+    // The reel landed on the dataset it opened.
+    await p.getByRole("button", { name: /Another surprise/ }).click();
+    await p.waitForURL((u) => /#\/d\//.test(String(u)) && !String(u).endsWith(id));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    const { p, ctx } = await explorePage();
+    await p.emulateMedia({ reducedMotion: "reduce" });
+    await p.goto(BASE);
+    await p.getByText(/chartable datasets from/).waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: /Surprise me/ }).click();
+    await p.waitForURL(/#\/d\//, { timeout: 500 });
+    assert.equal(await p.locator(".surprise-reel").count(), 0);
+    await ctx.close();
+  }
+});
+
+test("home: the empty search box cycles example searches; reduced motion shows one", async () => {
+  const { p, ctx } = await page(1280);
+  await p.clock.install();
+  await p.goto(BASE);
+  const q = p.locator("#q");
+  const ph0 = await q.getAttribute("placeholder");
+  await p.clock.runFor(2700);
+  const ph1 = await q.getAttribute("placeholder");
+  await p.clock.runFor(2700);
+  const ph2 = await q.getAttribute("placeholder");
+  assert.match(ph1, /^Try “.+”$/); assert.notEqual(ph1, ph0); assert.notEqual(ph2, ph1);
+  await q.fill("rain");
+  await p.clock.runFor(2700);
+  assert.equal(await q.getAttribute("placeholder"), ph2, "no cycling while typing");
+  await ctx.close();
+  const r = await page(1280);
+  await r.p.emulateMedia({ reducedMotion: "reduce" });
+  await r.p.goto(BASE);
+  assert.match(await r.p.locator("#q").getAttribute("placeholder"), /e\.g\. “rainfall”/);
+  await r.ctx.close();
+});
+
+test("page changes cross-fade with view transitions; parameter-only changes and reduced motion don't", async () => {
+  const run = async (reducedMotion) => {
+    const { p, ctx, errors } = await storyPage({ reducedMotion });
+    await p.addInitScript(() => { window.__vt = 0; const o = document.startViewTransition?.bind(document); if (o) document.startViewTransition = (cb) => { window.__vt++; return o(cb); }; });
+    await p.goto(BASE);
+    await p.evaluate(() => { location.hash = "#/story/hdb-towns"; });
+    await p.locator("#story-title").waitFor();
+    await p.evaluate(() => { location.hash = "#/explore"; });
+    await p.locator("#ex-title").waitFor();
+    await p.evaluate(() => { location.hash = "#/explore?q=rain"; });
+    await p.waitForTimeout(300);
+    const n = await p.evaluate(() => window.__vt);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+    return n;
+  };
+  assert.equal(await run("no-preference"), 2);
+  assert.equal(await run("reduce"), 0);
 });

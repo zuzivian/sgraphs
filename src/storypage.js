@@ -9,6 +9,8 @@ import { mountHeatmap } from "./heatmap.js";
 import { mountLines } from "./lines.js";
 import { citeAPA } from "./research.js";
 import { CONFIG } from "./config.js";
+import { card, loadSparks } from "./explore.js";
+import { topicLabel } from "./discover.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cache = new Map();
@@ -243,6 +245,7 @@ export async function renderStory(view, slug, { signal } = {}) {
       </div>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
+      <section class="related" id="story-data" aria-labelledby="data-h" hidden></section>
       <section class="research" aria-labelledby="src-h"><h2 id="src-h" class="section-h">Sources</h2><ol class="sources" id="story-sources"></ol></section>
     </article>`;
   $("#story-title").focus({ preventScroll: true });
@@ -262,6 +265,19 @@ export async function renderStory(view, slug, { signal } = {}) {
   $("#story-sources").innerHTML = sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a>${src.role ? ` <span class="src-role">(${esc(src.role)})</span>` : ""} · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
     <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
   $("#story-sources").insertAdjacentHTML("afterend", `<p class="r-note">Data prepared ${esc(d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" }) : "at build time")}: ${d.kind === "heatmap" ? "" : `${d.stats.entities} ${esc(s.entityPlural || `${(s.entityLabel || "item").toLowerCase()}s`)}, `}${d.stats.periods} ${d.kind === "heatmap" || d.kind === "pyramid" || /^\d{4}$/.test(d.periods[0]) ? "years" : d.kind === "barrace" || d.kind === "lines" ? "months" : "quarters"}.</p>`);
+  // Explore the data behind this: each source as a dataset card (sparkline when the build has one).
+  // The story draws them as series, so their cards say so, at the story's own grain.
+  const p0 = String(d.periods[0] || ""), freq = /^\d{4}$/.test(p0) ? "annual" : /Q\d/.test(p0) ? "quarterly" : /^[A-Z][a-z]{2} \d{4}$/.test(p0) ? "monthly" : "";
+  loadSparks().then(() => {
+    const box = $("#story-data");
+    if (!box || signal?.aborted || !sources.length) return;
+    box.innerHTML = `<h2 id="data-h" class="section-h">Explore the data behind this story</h2>
+      <p class="r-note">Open one to chart it your own way, see every column, or download it.</p>
+      <ol class="results ex-list related-list">${sources.map((src) => card({ id: src.id, name: src.name, agency: src.agency || "", topic: s.topic, format: "CSV", freq, frequency: freq })).join("")}</ol>
+      ${s.topic ? `<p class="rel-stories"><a href="#/topic/${esc(s.topic)}">More on ${esc(topicLabel(s.topic).toLowerCase())} <span aria-hidden="true">→</span></a></p>` : ""}`;
+    box.hidden = false;
+    revealOnView([...box.querySelectorAll(".related-list > li")]);
+  });
   const chartRoot = $("#story-chart");
   chartRoot.innerHTML = "";
   const span = `${d.periods[0]} to ${d.periods.at(-1)}`;
