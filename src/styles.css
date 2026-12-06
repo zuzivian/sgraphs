@@ -565,3 +565,23 @@ header.site { view-transition-name: site-header; }
 /* ---------- sharing a moment; Keep exploring ---------- */
 .step-card .step-share { margin-top: 8px; min-height: 30px; padding: 3px 10px; font-size: 0.78rem; color: var(--ink-2); }
 .more-stories { margin-top: 32px; }
+
+/* ---------- Reduce motion ---------- */
+.motion-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 0.82rem; cursor: pointer; }
+.motion-toggle:hover { border-color: var(--ink-3); color: var(--ink); }
+.motion-toggle .mt-icon::before { content: "❚❚"; font-size: 0.7rem; letter-spacing: -1px; }
+.motion-toggle[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.motion-toggle[aria-pressed="true"] .mt-icon::before { content: "▶"; font-size: 0.72rem; letter-spacing: 0; }
+@media (max-width: 479px) { .motion-toggle .mt-text { display: none; } .motion-toggle { width: 36px; justify-content: center; padding: 0; } }
+/* Thumbnails redraw often; keep their layout and paint work inside the box. */
+.story-thumb, .week-thumb { contain: layout paint; }
+/* Motion paused by the reader (or Save-Data): the same as the system's reduced motion. */
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation: none !important; transition: none !important; }
+:root[data-motion="off"] .week-card:hover, :root[data-motion="off"] .topic-tile:hover { transform: none; }
+:root[data-motion="off"] .reveal, :root[data-motion="off"] .reveal.in { opacity: 1; transform: none; }
+:root[data-motion="off"] .reveal .move-spark .hist, :root[data-motion="off"] .reveal .spark polyline { stroke-dasharray: none; stroke-dashoffset: 0; }
+:root[data-motion="off"] .reveal .move-spark .now, :root[data-motion="off"] .reveal .move-spark .now-dot { opacity: 1; }
+:root[data-motion="off"] .story-thumb, :root[data-motion="off"] .week-thumb { cursor: auto; }
+:root[data-motion="off"] .scrolly.vertical .step:not(.active) .step-card { transform: none; }
+:root[data-motion="off"]::view-transition-group(*), :root[data-motion="off"]::view-transition-old(*), :root[data-motion="off"]::view-transition-new(*) { animation: none !important; }

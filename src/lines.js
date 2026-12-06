@@ -116,6 +116,6 @@ export function mountLines(root, data, opts = {}) {
   return {
     destroy() { tl.destroy(); ro.disconnect(); },
     get playing() { return tl.playing; }, get period() { return tl.period; },
-    play: tl.play, pause: tl.pause, setPeriod: tl.setPeriod, reducedMotion: tl.reducedMotion,
+    play: tl.play, pause: tl.pause, setPeriod: tl.setPeriod, get reducedMotion() { return tl.reducedMotion; },
   };
 }

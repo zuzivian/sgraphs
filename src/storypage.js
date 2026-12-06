@@ -80,7 +80,9 @@ function fillStoryCards(root, { signal } = {}) {
     // Each card plays its story in miniature (about 6 s a loop) while on screen; pointer scrubs.
     const N = d.periods.length, svg = thumb(d);
     box.appendChild(svg);
-    const player = playPeriods(box, (f) => thumb(d, f, { svg }), { from: 0, to: N - 1, perSecond: Math.max(3, (N - 1) / 6) });
+    // Only bubbles glide between periods; other kinds redraw once per period.
+    const glides = d.kind === "bubble" || !d.kind;
+    const player = playPeriods(box, (f) => thumb(d, f, { svg }), { from: 0, to: N - 1, perSecond: Math.max(3, (N - 1) / 6), steps: glides ? 4 : 1 });
     scrubbable(box, player, 0, N - 1);
     signal?.addEventListener("abort", () => player.stop());
   }).catch(() => {});
@@ -109,7 +111,7 @@ function renderWeekly(box, { story: s, week }, d, card) {
   const svg = thumb(d, from, { big: true, window: win, labels: false });
   wt.appendChild(svg);
   const draw = (f, labels = false) => thumb(d, f, { big: true, svg, window: win, labels });
-  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, perSecond: Math.max(2.5, (to - from) / 4), loop: false, onSettle: () => draw(to, true) });
+  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, perSecond: Math.max(2.5, (to - from) / 4), steps: win ? 4 : 1, loop: false, onSettle: () => draw(to, true) });
   scrubbable(wt, player, from, to, { onEnd: () => draw(to, true) });
   // Arrow keys on the card scrub too (the card is a link, so Enter still opens the story).
   const link = box.querySelector(".week-card");
@@ -327,7 +329,7 @@ export async function renderStory(view, slug, { signal } = {}) {
  */
 function walkthrough(root, chart, moments, d, story) {
   if (!moments.length) return { destroy() {} };
-  const n = moments.length, reduce = reducedMotion();
+  const n = moments.length;
   const ol = document.createElement("ol");
   ol.className = "steps";
   ol.setAttribute("aria-label", `Walk-through: ${n} moments`);
@@ -348,7 +350,7 @@ function walkthrough(root, chart, moments, d, story) {
   function glideTo(to) {
     stopGlide();
     const from = index();
-    if (reduce || from === to) { cur = to; chart.setPeriod(to); return; }
+    if (reducedMotion() || from === to) { cur = to; chart.setPeriod(to); return; }
     const ms = Math.max(450, Math.min(1400, Math.abs(to - from) * 25)); let t0 = 0;
     const step = (ts) => {
       t0 ||= ts;
@@ -424,7 +426,7 @@ function walkthrough(root, chart, moments, d, story) {
     if (!b) return;
     const li = steps[Math.max(0, Math.min(steps.length - 1, steps.indexOf(active) + Number(b.dataset.go)))];
     activate(li);
-    ol.scrollTo({ left: li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
+    ol.scrollTo({ left: li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2, behavior: reducedMotion() ? "auto" : "smooth" });
   });
   ol.querySelector('[data-act="play"]').addEventListener("click", () => { takeOver(); chart.setPeriod(0, true); chart.play(); });
   // Share a moment: the system share sheet on touch devices, else copy the link.

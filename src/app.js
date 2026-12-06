@@ -15,7 +15,7 @@ import { renderTopics, renderTopic } from "./topicpage.js";
 import { renderMoves } from "./moves.js";
 import { annotate, surprisePool, topicLabel } from "./discover.js";
 import { relatedDatasets, storiesOnTopic, EXAMPLE_QUERIES } from "./related.js";
-import { reducedMotion, revealOnView } from "./motion.js";
+import { reducedMotion, revealOnView, setMotion, motionPaused, systemReduced, applyMotionAttr, onMotionChange } from "./motion.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -94,6 +94,21 @@ function setParams(params, replace = true) {
   const url = base + (qs ? "?" + qs : "");
   if (replace) history.replaceState(null, "", url); else location.hash = url;
 }
+
+// ---------- motion ----------
+// "Reduce motion" in the header (WCAG 2.2.2): stops every looping or autoplaying animation and
+// keeps them stopped on this browser. Hidden when the system already asks for reduced motion.
+function initMotionToggle() {
+  applyMotionAttr();
+  const b = $("#motion-toggle");
+  if (!b) return;
+  const sync = () => { b.hidden = systemReduced(); b.setAttribute("aria-pressed", String(motionPaused())); };
+  sync();
+  b.addEventListener("click", () => setMotion(motionPaused()));
+  onMotionChange(sync);
+  if (typeof matchMedia === "function") matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => { applyMotionAttr(); sync(); });
+}
+initMotionToggle();
 
 let storyCleanup = null;
 function render() {
@@ -184,7 +199,8 @@ function renderHome(r) {
       let k = 0;
       const iv = setInterval(() => {
         if (!input.isConnected) return clearInterval(iv);
-        if (!input.value) input.placeholder = `Try “${EXAMPLE_QUERIES[k++ % EXAMPLE_QUERIES.length]}”`;
+        if (input.value) return;
+        input.placeholder = reducedMotion() ? `Search datasets or agencies, e.g. “${EXAMPLE_QUERIES[0]}”` : `Try “${EXAMPLE_QUERIES[k++ % EXAMPLE_QUERIES.length]}”`;
       }, 2600);
       homeCtl.signal.addEventListener("abort", () => clearInterval(iv));
     }
