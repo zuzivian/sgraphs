@@ -561,3 +561,7 @@ select:disabled, input:disabled { opacity: .55; }
 header.site { view-transition-name: site-header; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.22s; animation-timing-function: var(--ease); }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+/* ---------- sharing a moment; Keep exploring ---------- */
+.step-card .step-share { margin-top: 8px; min-height: 30px; padding: 3px 10px; font-size: 0.78rem; color: var(--ink-2); }
+.more-stories { margin-top: 32px; }

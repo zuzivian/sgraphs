@@ -11,6 +11,7 @@ import { citeAPA } from "./research.js";
 import { CONFIG } from "./config.js";
 import { card, loadSparks } from "./explore.js";
 import { topicLabel } from "./discover.js";
+import { shareUrl, moreStories } from "./share.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cache = new Map();
@@ -36,17 +37,41 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
       <div class="story-week" id="story-week" hidden></div>
       <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated</p></div>
-      <ul class="story-row" role="list">${STORIES.map((s) => `
+      <ul class="story-row" role="list">${storyCards(STORIES)}</ul>
+    </section>`;
+  fillStoryCards(root, { signal });
+  // Story of the week: try the rotation in order until a story's data loads and has a spotlight
+  // (usually the first one), so the slot costs one request and never opens a missing story.
+  (async () => {
+    const order = [];
+    for (let k = 0; k < STORIES.length; k++) { const w = storyOfWeek(now, STORIES, (x) => !order.includes(x)); if (!w) break; order.push(w.story); }
+    for (const st of order) {
+      let d = null;
+      try { d = await loadStory(st.slug, { signal }); } catch { return; }
+      if (signal?.aborted) return;
+      if (!d || !spotlightFor(st, d)) continue;
+      const wk = storyOfWeek(now, STORIES, (x) => x === st);
+      const card = root.querySelector(`.story-card[data-slug="${st.slug}"]`);
+      if (card) renderWeekly(root.querySelector("#story-week"), wk, d, card);
+      return;
+    }
+  })();
+}
+/** Story cards (home shelf, "Keep exploring"): title, teaser and a thumbnail slot. */
+const storyCards = (list) => list.map((s) => `
         <li class="story-card" data-slug="${s.slug}"><a href="#/story/${s.slug}">
           <span class="eyebrow">${esc(s.kicker)}</span>
           <span class="story-title">${esc(s.title)}</span>
           <span class="story-teaser">${esc(s.teaser)}</span>
           <span class="story-thumb" aria-hidden="true"></span>
           <span class="story-cta">Play the story <span aria-hidden="true">→</span></span>
-        </a></li>`).join("")}</ul>
-    </section>`;
-  // Thumbnails load as their cards come near the viewport (each is one static JSON file), so the
-  // home page doesn't fetch every story up front. Cards whose data isn't in the build are removed.
+        </a></li>`).join("");
+/**
+ * Thumbnails load as their cards come near the viewport (each is one static JSON file), so a page
+ * doesn't fetch every story up front, then play in miniature. Cards whose data isn't in the build
+ * are removed.
+ */
+function fillStoryCards(root, { signal } = {}) {
   const fill = (li) => loadStory(li.dataset.slug, { signal }).then((d) => {
     if (signal?.aborted || !li.isConnected) return;
     if (!d) return li.remove();
@@ -66,22 +91,6 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
     cards.forEach((li) => io.observe(li));
     signal?.addEventListener("abort", () => io.disconnect());
   } else cards.forEach(fill);
-  // Story of the week: try the rotation in order until a story's data loads and has a spotlight
-  // (usually the first one), so the slot costs one request and never opens a missing story.
-  (async () => {
-    const order = [];
-    for (let k = 0; k < STORIES.length; k++) { const w = storyOfWeek(now, STORIES, (x) => !order.includes(x)); if (!w) break; order.push(w.story); }
-    for (const st of order) {
-      let d = null;
-      try { d = await loadStory(st.slug, { signal }); } catch { return; }
-      if (signal?.aborted) return;
-      if (!d || !spotlightFor(st, d)) continue;
-      const wk = storyOfWeek(now, STORIES, (x) => x === st);
-      const card = root.querySelector(`.story-card[data-slug="${st.slug}"]`);
-      if (card) renderWeekly(root.querySelector("#story-week"), wk, d, card);
-      return;
-    }
-  })();
 }
 function renderWeekly(box, { story: s, week }, d, card) {
   const sp = spotlightFor(s, d);
@@ -247,7 +256,12 @@ export async function renderStory(view, slug, { signal } = {}) {
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
       <section class="related" id="story-data" aria-labelledby="data-h" hidden></section>
       <section class="research" aria-labelledby="src-h"><h2 id="src-h" class="section-h">Sources</h2><ol class="sources" id="story-sources"></ol></section>
+      <section class="shelf more-stories" id="more-stories" aria-labelledby="more-h">
+        <div class="shelf-head"><h2 id="more-h">Keep exploring</h2><p>More stories, animated</p></div>
+        <ul class="story-row" role="list">${storyCards(moreStories(slug))}</ul>
+      </section>
     </article>`;
+  fillStoryCards($("#more-stories"), { signal });
   $("#story-title").focus({ preventScroll: true });
   const d = await loadStory(slug, { signal });
   if (signal?.aborted) return () => {};
@@ -300,7 +314,7 @@ export async function renderStory(view, slug, { signal } = {}) {
     box.hidden = false;
     $("#play-from-start").addEventListener("click", () => { chart.setPeriod(0, true); chart.play(); });
   }
-  const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d);
+  const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d, s);
   return () => { walk.destroy(); chart.destroy(); };
 }
 
@@ -311,14 +325,14 @@ export async function renderStory(view, slug, { signal } = {}) {
  * period (reduced motion: jumps). The first and last cards set nothing, so autoplay and the
  * reader's own exploring are left alone.
  */
-function walkthrough(root, chart, moments, d) {
+function walkthrough(root, chart, moments, d, story) {
   if (!moments.length) return { destroy() {} };
   const n = moments.length, reduce = reducedMotion();
   const ol = document.createElement("ol");
   ol.className = "steps";
   ol.setAttribute("aria-label", `Walk-through: ${n} moments`);
   ol.innerHTML = `<li class="step intro"><div class="step-card"><p class="step-k">Walk-through · ${n} moments</p><p>Step through the story and the chart follows: <span class="if-v">scroll down</span><span class="if-r">swipe the cards</span>.</p></div></li>`
-    + moments.map((m, k) => `<li class="step" data-i="${k}"><div class="step-card"><p class="step-k"><span class="step-n">${k + 1} of ${n}</span> <strong class="step-at">${esc(m.at)}</strong></p><p>${esc(m.text)}</p></div></li>`).join("")
+    + moments.map((m, k) => `<li class="step" data-i="${k}"><div class="step-card"><p class="step-k"><span class="step-n">${k + 1} of ${n}</span> <strong class="step-at">${esc(m.at)}</strong></p><p>${esc(m.text)}</p><button type="button" class="btn small step-share" data-share="${k}" aria-label="Share moment ${k + 1}: ${esc(m.at)}">Share <span aria-hidden="true">↗</span></button></div></li>`).join("")
     + `<li class="step end"><div class="step-card"><p class="step-k">Your turn</p><p>Every period is in the chart: press Play, drag the slider, or focus the chart and use the arrow keys.</p><button type="button" class="btn small" data-act="play">Watch it all from ${esc(d.periods[0])} <span aria-hidden="true">▶</span></button></div></li>`;
   const nav = document.createElement("div");
   nav.className = "rail-nav";
@@ -345,7 +359,15 @@ function walkthrough(root, chart, moments, d) {
     };
     raf = requestAnimationFrame(step);
   }
-  function activate(li) {
+  // The current moment is in the URL (?step=N, 1-based), so the address bar always shares it.
+  const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
+  const syncUrl = (li) => {
+    const q = params();
+    if (li.dataset.i != null) q.set("step", String(Number(li.dataset.i) + 1)); else q.delete("step");
+    const qs = q.toString();
+    history.replaceState(null, "", `#/story/${story.slug}${qs ? `?${qs}` : ""}`);
+  };
+  function activate(li, { jump = false } = {}) {
     if (li === active) return;
     active?.classList.remove("active"); active?.removeAttribute("aria-current");
     active = li; li.classList.add("active"); li.setAttribute("aria-current", "step");
@@ -353,9 +375,11 @@ function walkthrough(root, chart, moments, d) {
     nav.querySelector(".rail-pos").textContent = li.dataset.i != null ? `${Number(li.dataset.i) + 1} / ${n}` : "";
     nav.querySelector('[data-go="-1"]').disabled = k === 0;
     nav.querySelector('[data-go="1"]').disabled = k === steps.length - 1;
+    if (!jump || li.dataset.i != null) syncUrl(li);
     if (li.dataset.i == null) return;
     chart.pause?.();
-    glideTo(moments[Number(li.dataset.i)].index);
+    if (jump) { stopGlide(); cur = moments[Number(li.dataset.i)].index; chart.setPeriod(cur); }
+    else glideTo(moments[Number(li.dataset.i)].index);
   }
   // Rail: the current card is the one nearest the rail's centre (several can be in view at once).
   let sraf = 0;
@@ -403,11 +427,35 @@ function walkthrough(root, chart, moments, d) {
     ol.scrollTo({ left: li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
   });
   ol.querySelector('[data-act="play"]').addEventListener("click", () => { takeOver(); chart.setPeriod(0, true); chart.play(); });
+  // Share a moment: the system share sheet on touch devices, else copy the link.
+  ol.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-share]");
+    if (!b) return;
+    const k = Number(b.dataset.share), m = moments[k];
+    const url = shareUrl({ slug: story.slug, step: k + 1, host: location.hostname, origin: location.origin, path: location.pathname });
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ title: story.title, text: `${m.at}: ${m.text}`, url }); } catch {} return; }
+    try { await navigator.clipboard.writeText(url); b.textContent = "Link copied"; }
+    catch { prompt("Copy this link", url); }
+    setTimeout(() => { if (b.isConnected) b.innerHTML = `Share <span aria-hidden="true">↗</span>`; }, 2000);
+  });
   let rt = 0;
   const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 150); };
   addEventListener("resize", onResize);
   layout();
-  activate(steps[0]);
+  // Opened at a moment (?step=N): go straight there, no glide.
+  const at = Number(params().get("step"));
+  const start = Number.isInteger(at) && at >= 1 && at <= n ? steps[at] : null;
+  if (start) {
+    activate(start, { jump: true });
+    requestAnimationFrame(() => {
+      if (mode === "vertical") window.scrollTo(0, start.getBoundingClientRect().top + scrollY - innerHeight / 2 + start.offsetHeight / 2);
+      else {
+        const head = document.querySelector("header.site")?.getBoundingClientRect().height || 0;
+        window.scrollTo(0, panel.getBoundingClientRect().top + scrollY - head - 8);
+        ol.scrollLeft = start.offsetLeft - (ol.clientWidth - start.offsetWidth) / 2;
+      }
+    });
+  } else activate(steps[0]);
   return { destroy() { stopGlide(); cancelAnimationFrame(sraf); io?.disconnect(); removeEventListener("resize", onResize); clearTimeout(rt); } };
 }
 const $ = (s) => document.querySelector(s);
