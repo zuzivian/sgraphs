@@ -546,3 +546,18 @@ select:disabled, input:disabled { opacity: .55; }
   .step-card { transition: none; }
   .scrolly.vertical .step:not(.active) .step-card { transform: none; }
 }
+
+/* ---------- exploration hooks ---------- */
+.related { margin-top: 28px; }
+.related-list { margin-top: 8px; }
+.rel-stories { margin: 12px 0 0; color: var(--ink-2); font-size: 0.95rem; }
+/* Surprise me: a reel of titles that slows and lands on the pick. */
+.hero-actions, .ds-head .actions { position: relative; }
+.surprise-reel { position: absolute; left: 0; top: calc(100% + 4px); max-width: min(560px, 92vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 0.85rem; color: var(--ink-2); pointer-events: none; z-index: 3;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; box-shadow: var(--shadow); }
+.surprise-reel.landed { color: var(--accent); font-weight: 600; }
+/* Page changes cross-fade; the header stays put. */
+header.site { view-transition-name: site-header; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.22s; animation-timing-function: var(--ease); }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }

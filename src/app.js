@@ -10,10 +10,12 @@ import { renderShelves, readyCards } from "./cards.js";
 import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, download, svgToPNG } from "./research.js";
 import { FEATURED } from "./featured.js";
 import { renderStory, renderStoryShelf } from "./storypage.js";
-import { renderExplore, provenIds } from "./explore.js";
+import { renderExplore, provenIds, loadSparks, card, annotated } from "./explore.js";
 import { renderTopics, renderTopic } from "./topicpage.js";
 import { renderMoves } from "./moves.js";
-import { annotate, surprisePool } from "./discover.js";
+import { annotate, surprisePool, topicLabel } from "./discover.js";
+import { relatedDatasets, storiesOnTopic, EXAMPLE_QUERIES } from "./related.js";
+import { reducedMotion, revealOnView } from "./motion.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -63,6 +65,7 @@ async function loadMore() {
 /** Fill in dataset name/agency once the catalogue knows them (deep links load rows first). */
 function syncTitle() {
   const r = parseHash();
+  if (r.name === "dataset") renderRelated(r.id);
   const m = r.name === "dataset" && state.byId.get(r.id);
   if (!m || !$("#ds-title") || $("#ds-title").dataset.filled) return;
   $("#ds-title").textContent = m.name; $("#ds-title").dataset.filled = "1";
@@ -125,7 +128,17 @@ function renderExploreRoute(r) {
   });
   if (!$("#ex-title").dataset.focused) { $("#ex-title").dataset.focused = "1"; $("#ex-title").focus({ preventScroll: true }); }
 }
-window.addEventListener("hashchange", render);
+const routeKey = (r) => `${r.name}:${r.id || r.slug || ""}`;
+let lastRoute = routeKey(parseHash());
+window.addEventListener("hashchange", () => {
+  const key = routeKey(parseHash()), moved = key !== lastRoute;
+  lastRoute = key;
+  if (moved && typeof document.startViewTransition === "function" && !reducedMotion()) {
+    // A newer navigation skips the running transition; that rejects its promises, harmlessly.
+    const t = document.startViewTransition(render);
+    for (const q of [t.ready, t.finished, t.updateCallbackDone]) q?.catch(() => {});
+  } else render();
+});
 
 // ---------- home ----------
 let homeMounted = false;
@@ -163,14 +176,18 @@ function renderHome(r) {
     homeCtl = new AbortController();
     renderStoryShelf($("#stories"), { signal: homeCtl.signal });
     renderShelves($("#shelves"), { signal: homeCtl.signal });
-    $("#surprise").addEventListener("click", () => {
-      // A long-running, chartable, non-deprecated series: ones the build proved chart first, then
-      // the longest histories in the catalogue; before the catalogue loads, a featured card.
-      const pool = state.datasets.length ? surprisePool(annotate(state.datasets), { proven: [...provenIds(), ...readyCards] }).map((d) => d.id)
-        : readyCards.size ? [...readyCards] : FEATURED.map((f) => f.id);
-      location.hash = `#/d/${pool[Math.floor(Math.random() * pool.length)]}`;
-    });
+    $("#surprise").addEventListener("click", (e) => surprise(e.currentTarget));
     const input = $("#q");
+    // The empty search box cycles through example searches (reduced motion: one fixed example).
+    if (reducedMotion()) input.placeholder = `Search datasets or agencies, e.g. “${EXAMPLE_QUERIES[0]}”`;
+    else {
+      let k = 0;
+      const iv = setInterval(() => {
+        if (!input.isConnected) return clearInterval(iv);
+        if (!input.value) input.placeholder = `Try “${EXAMPLE_QUERIES[k++ % EXAMPLE_QUERIES.length]}”`;
+      }, 2600);
+      homeCtl.signal.addEventListener("abort", () => clearInterval(iv));
+    }
     let t;
     input.addEventListener("input", () => {
       clearTimeout(t);
@@ -284,6 +301,7 @@ async function renderDataset(r) {
       <div class="actions">
         <a class="btn primary" href="${esc(CONFIG.datasetPage(r.id))}" target="_blank" rel="noopener">Download CSV on data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
         <button type="button" class="btn" id="share">Copy link</button>
+        ${surprised === r.id ? `<button type="button" class="btn" id="again">Another surprise <span aria-hidden="true">✦</span></button>` : ""}
       </div>
     </header>
     <section class="panel" aria-labelledby="ds-title">
@@ -303,6 +321,7 @@ async function renderDataset(r) {
       </div>
       <details class="table-view" id="table-view"><summary>View as table</summary><div id="table"></div></details>
     </section>
+    <section class="related" id="related" aria-labelledby="rel-h" hidden></section>
     <section class="research" aria-labelledby="research-h">
       <h2 id="research-h" class="section-h">For researchers</h2>
       <div class="research-grid">
@@ -318,6 +337,8 @@ async function renderDataset(r) {
       </div>
     </section>`;
   renderResearch(r.id);
+  renderRelated(r.id);
+  $("#again")?.addEventListener("click", (e) => surprise(e.currentTarget));
   const copy = async (btn, text, done) => {
     try { await navigator.clipboard.writeText(text); btn.textContent = done; }
     catch { prompt("Copy this", text); }
@@ -562,6 +583,59 @@ function drawFor(r, records, fields, prof, auto, data, wide) {
 
 let lastRows = {};
 /** Provenance, citation and API panels. Safe to call repeatedly as metadata and rows arrive. */
+// ---------- exploration hooks ----------
+/** Ids "Surprise me" picks from: series the build proved chart, then the longest histories; before the catalogue loads, featured cards. */
+function surpriseIds() {
+  return state.datasets.length ? surprisePool(annotate(state.datasets), { proven: [...provenIds(), ...readyCards] }).map((d) => d.id)
+    : readyCards.size ? [...readyCards] : FEATURED.map((f) => f.id);
+}
+let surprised = null; // id of the dataset the last surprise landed on (it offers another)
+/**
+ * Surprise me: a short reel of dataset titles slows down and lands on the pick, then opens it
+ * (about a second). Reduced motion, or no titles yet: opens the pick at once.
+ */
+function surprise(btn) {
+  if (btn.dataset.busy) return;
+  const ids = surpriseIds().filter((id) => id !== parseHash().id);
+  const pick = ids[Math.floor(Math.random() * ids.length)];
+  if (!pick) return;
+  const go = () => { surprised = pick; location.hash = `#/d/${pick}`; };
+  const named = ids.map((id) => state.byId.get(id)?.name).filter(Boolean);
+  if (reducedMotion() || named.length < 5 || !state.byId.get(pick)) return go();
+  btn.dataset.busy = "1";
+  const reel = document.createElement("span");
+  reel.className = "surprise-reel"; reel.setAttribute("aria-hidden", "true");
+  btn.parentElement.appendChild(reel);
+  const waits = [45, 50, 60, 70, 85, 105, 130, 165, 210];
+  let k = 0;
+  const spin = () => {
+    if (!reel.isConnected) return;
+    if (k < waits.length) { reel.textContent = named[Math.floor(Math.random() * named.length)]; setTimeout(spin, waits[k++]); return; }
+    reel.textContent = state.byId.get(pick).name; reel.classList.add("landed");
+    setTimeout(() => { reel.remove(); delete btn.dataset.busy; go(); }, 320);
+  };
+  spin();
+}
+
+/** "You might also like" on a dataset page: related datasets, and stories on its topic. */
+function renderRelated(id) {
+  const box = $("#related");
+  if (!box || box.dataset.for === id || !state.datasets.length) return;
+  const list = annotated(state.datasets), t = list.find((d) => d.id === id);
+  if (!t) return;
+  box.dataset.for = id;
+  loadSparks().then(() => {
+    if (!box.isConnected) return;
+    const rel = relatedDatasets(t, list, { proven: new Set(provenIds()) }), st = storiesOnTopic(t.topic);
+    if (!rel.length && !st.length) return;
+    box.innerHTML = `<h2 id="rel-h" class="section-h">You might also like</h2>
+      ${rel.length ? `<ol class="results ex-list related-list">${rel.map(card).join("")}</ol>` : ""}
+      ${st.length ? `<p class="rel-stories">Stories on ${esc(topicLabel(t.topic).toLowerCase())}: ${st.map((x) => `<a href="#/story/${esc(x.slug)}">${esc(x.title)}</a>`).join(" · ")} · <a href="#/topic/${esc(t.topic)}">Everything on ${esc(topicLabel(t.topic).toLowerCase())} <span aria-hidden="true">→</span></a></p>` : ""}`;
+    box.hidden = false;
+    revealOnView([...box.querySelectorAll(".related-list > li")]);
+  });
+}
+
 function renderResearch(id, data) {
   if (!$("#prov")) return;
   if (data) lastRows = { id, data };
