@@ -94,7 +94,7 @@ export function yearFact(story, d, i) {
  * sparse years aren't a wall of "No data". Default: the latest year most stories cover. If no
  * year reaches `min`, every covered year is offered. Pure.
  */
-export function yearRange(datas, { min = 4 } = {}) {
+export function yearRange(datas, { min = MIN_TILES } = {}) {
   const sets = datas.filter(Boolean).map((d) => new Set(d.periods.map(yearOf).filter(Boolean)));
   if (!sets.length) return null;
   const all = sets.flatMap((s) => [...s]);
@@ -107,12 +107,25 @@ export function yearRange(datas, { min = 4 } = {}) {
   return { lo, hi, best, count };
 }
 
+export const MIN_TILES = 4;
+/**
+ * The year to show for a requested one: itself when offered, else the nearest offered year
+ * (snapped: true, so the page can say so); no request means the default. Pure.
+ */
+export function snapYear(year, range) {
+  if (!Number.isInteger(year)) return { year: range.best, snapped: false };
+  if (year < range.lo) return { year: range.lo, snapped: true };
+  if (year > range.hi) return { year: range.hi, snapped: true };
+  return { year, snapped: false };
+}
+
 /** Render the time machine into `view`. Returns a cleanup function. */
 export async function renderYear(view, year, { signal } = {}) {
   document.title = "Time machine · SGraphs";
   view.innerHTML = `
     <nav class="crumbs"><a href="#/">← SGraphs</a></nav>
     <header class="ds-head tm-head"><p class="eyebrow">Time machine</p><h1 id="tm-title" tabindex="-1">Singapore in <em id="tm-year">…</em></h1>
+      <p class="tm-count" id="tm-count"></p><p class="tm-snap" id="tm-snap" hidden></p>
       <p class="lede">Every story at once, in one year. Each tile shows its own measure in its own units: they sit side by side, not as cause and effect.</p></header>
     <div class="tm-controls panel" role="group" aria-label="Choose a year">
       <button type="button" class="btn small" id="tm-prev" aria-label="Previous year">‹</button>
@@ -120,7 +133,6 @@ export async function renderYear(view, year, { signal } = {}) {
       <button type="button" class="btn small" id="tm-next" aria-label="Next year">›</button>
       <button type="button" class="btn small" id="tm-play" aria-pressed="false">▶ Play through the years</button>
     </div>
-    <p class="tm-count" id="tm-count"></p>
     <p class="sr-only" aria-live="polite" id="tm-live"></p>
     <ul class="tm-grid" id="tm-grid" role="list"><li class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the stories…</li></ul>`;
   $("#tm-title").focus({ preventScroll: true });
@@ -130,7 +142,13 @@ export async function renderYear(view, year, { signal } = {}) {
   const range = yearRange(items.map((x) => x.d));
   const grid = $("#tm-grid");
   if (!range) { grid.innerHTML = `<li class="chart-state cant">No story data is in this build yet.</li>`; return () => {}; }
-  let y = Number.isInteger(year) && year >= range.lo && year <= range.hi ? year : range.best;
+  const snap = snapYear(year, range);
+  let y = snap.year;
+  if (snap.snapped) {
+    const box = $("#tm-snap");
+    box.textContent = `${year} isn't offered: the time machine covers ${range.lo}–${range.hi}, the years in which at least ${MIN_TILES} stories have data. Showing ${y}, the nearest.`;
+    box.hidden = false;
+  }
   const input = $("#tm-range");
   Object.assign(input, { min: String(range.lo), max: String(range.hi), value: String(y) });
   $("#tm-lo").textContent = String(range.lo); $("#tm-hi").textContent = String(range.hi);

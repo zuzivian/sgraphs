@@ -1653,8 +1653,11 @@ test("time machine: Play through the years advances and stops; Reduce motion sto
   const y = await p.locator("#tm-year").textContent();
   await p.waitForTimeout(1000);
   assert.equal(await p.locator("#tm-year").textContent(), y);
-  await p.goto(BASE + "#/year/1500");
-  await p.waitForFunction(() => location.hash === "#/year/2025");
+  // A deep link before the offered years snaps to the nearest one and says so.
+  await p.goto(BASE + "#/year/1965");
+  await p.waitForFunction(() => location.hash === "#/year/1982");
+  assert.match(await p.locator("#tm-snap").textContent(), /^1965 isn't offered: the time machine covers 1982–2026, the years in which at least 4 stories have data\. Showing 1982, the nearest\.$/);
+  assert.equal(await p.locator("#tm-count").textContent(), "4 of 12 stories have 1982 data.");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

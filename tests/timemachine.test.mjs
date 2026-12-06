@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { yearIndex, yearSpan, fmtUnit, yearFact, yearRange } from "../src/timemachine.js";
+import { yearIndex, yearSpan, fmtUnit, yearFact, yearRange, snapYear, MIN_TILES } from "../src/timemachine.js";
 import { STORIES, storyBySlug } from "../src/stories.js";
 import { storyFixtures } from "./fixtures/stories-json.mjs";
 
@@ -66,4 +66,16 @@ test("yearRange: only years where at least 4 stories have data (gaps count as ga
   // Nothing reaches the minimum: every covered year is offered.
   assert.deepEqual([yearRange([full], { min: 4 }).lo, yearRange([full], { min: 4 }).hi], [2003, 2005]);
   assert.equal(yearRange([]), null);
+});
+
+test("snapYear: offered years as asked; outside the clamp, the nearest offered year (flagged); no year, the default", () => {
+  const r = yearRange(Object.values(DATA));
+  assert.equal(MIN_TILES, 4);
+  assert.deepEqual(snapYear(2008, r), { year: 2008, snapped: false });
+  assert.deepEqual(snapYear(1965, r), { year: 1982, snapped: true }, "only industries and prices have 1965");
+  assert.deepEqual(snapYear(2031, r), { year: 2026, snapped: true });
+  assert.deepEqual(snapYear(null, r), { year: 2025, snapped: false });
+  // Every offered end really has at least MIN_TILES stories.
+  assert.ok(r.count(r.lo) >= MIN_TILES && r.count(r.hi) >= MIN_TILES);
+  assert.ok(r.count(r.lo - 1) < MIN_TILES);
 });

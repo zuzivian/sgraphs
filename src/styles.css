@@ -605,7 +605,8 @@ header.site { view-transition-name: site-header; }
 @media (max-width: 559px) { .tm-controls { top: 60px; } }
 .tm-tile .story-thumb { cursor: auto; }
 .tm-end { font-size: 0.8rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.tm-count { margin: -6px 0 14px; color: var(--ink-2); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.tm-count { margin: 2px 0 8px; color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tm-snap { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--mark); color: var(--ink); font-size: 0.9rem; max-width: 62ch; }
 .tm-controls { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; align-items: center; }
 .tm-controls .slider { min-width: 0; }
 @media (max-width: 559px) { .tm-controls { grid-template-columns: auto auto minmax(0, 1fr) auto auto; } .tm-controls #tm-play { grid-column: 1 / -1; justify-self: start; } }
