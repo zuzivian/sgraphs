@@ -194,6 +194,8 @@ export function mountBarRace(root, data, opts = {}) {
     get mode() { return mode; },
     get playing() { return tl.playing; },
     get period() { return tl.period; },
+    // Index into data.periods (period is within the current view).
+    get index() { return tl.period + views[mode].from; },
     reducedMotion: tl.reducedMotion,
   };
 }

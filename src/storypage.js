@@ -1,7 +1,7 @@
 // Story pages (#/story/<slug>) and the home-page Stories shelf. Story data is static JSON
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
-import { STORIES, storyBySlug, storyOfWeek, spotlightFor } from "./stories.js";
-import { playPeriods, revealOnView } from "./motion.js";
+import { STORIES, storyBySlug, storyOfWeek, spotlightFor, momentsFor } from "./stories.js";
+import { playPeriods, revealOnView, reducedMotion, ease } from "./motion.js";
 import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
@@ -237,8 +237,10 @@ export async function renderStory(view, slug, { signal } = {}) {
     <article class="story">
       <header class="ds-head"><p class="eyebrow">Story · ${esc(s.kicker)}</p><h1 id="story-title" tabindex="-1">${esc(s.title)}</h1>
         <div class="story-narrative" id="story-narrative"></div></header>
-      <section class="panel"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
-        <p class="note" id="story-size"></p></section>
+      <div class="scrolly" id="story-scrolly">
+        <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
+          <p class="note" id="story-size"></p></section>
+      </div>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
       <section class="research" aria-labelledby="src-h"><h2 id="src-h" class="section-h">Sources</h2><ol class="sources" id="story-sources"></ol></section>
@@ -282,6 +284,114 @@ export async function renderStory(view, slug, { signal } = {}) {
     box.hidden = false;
     $("#play-from-start").addEventListener("click", () => { chart.setPeriod(0, true); chart.play(); });
   }
-  return () => chart.destroy();
+  const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d);
+  return () => { walk.destroy(); chart.destroy(); };
+}
+
+/**
+ * Scrollytelling: the story's moments as steps. Wide screens where the chart fits the viewport
+ * get a sticky chart with the steps scrolling beside it; elsewhere (phones, tall charts) the steps
+ * are a swipeable rail under the chart. Each step that becomes current glides the chart to its
+ * period (reduced motion: jumps). The first and last cards set nothing, so autoplay and the
+ * reader's own exploring are left alone.
+ */
+function walkthrough(root, chart, moments, d) {
+  if (!moments.length) return { destroy() {} };
+  const n = moments.length, reduce = reducedMotion();
+  const ol = document.createElement("ol");
+  ol.className = "steps";
+  ol.setAttribute("aria-label", `Walk-through: ${n} moments`);
+  ol.innerHTML = `<li class="step intro"><div class="step-card"><p class="step-k">Walk-through · ${n} moments</p><p>Step through the story and the chart follows: <span class="if-v">scroll down</span><span class="if-r">swipe the cards</span>.</p></div></li>`
+    + moments.map((m, k) => `<li class="step" data-i="${k}"><div class="step-card"><p class="step-k"><span class="step-n">${k + 1} of ${n}</span> <strong class="step-at">${esc(m.at)}</strong></p><p>${esc(m.text)}</p></div></li>`).join("")
+    + `<li class="step end"><div class="step-card"><p class="step-k">Your turn</p><p>Every period is in the chart: press Play, drag the slider, or focus the chart and use the arrow keys.</p><button type="button" class="btn small" data-act="play">Watch it all from ${esc(d.periods[0])} <span aria-hidden="true">▶</span></button></div></li>`;
+  const nav = document.createElement("div");
+  nav.className = "rail-nav";
+  nav.innerHTML = `<button type="button" class="btn small" data-go="-1" aria-label="Previous moment">‹</button><span class="rail-pos" aria-hidden="true"></span><button type="button" class="btn small" data-go="1" aria-label="Next moment">›</button>`;
+  const dock = document.createElement("div");
+  dock.className = "rail-dock";
+  dock.append(ol, nav);
+  root.append(dock);
+  const steps = [...ol.children], panel = root.querySelector(".scrolly-chart"), chartRoot = root.querySelector(".chart-wrap");
+  let mode = "", io = null, active = null, raf = 0, cur = null;
+  const index = () => cur ?? chart.index ?? chart.period ?? 0;
+  const stopGlide = () => { cancelAnimationFrame(raf); raf = 0; };
+  function glideTo(to) {
+    stopGlide();
+    const from = index();
+    if (reduce || from === to) { cur = to; chart.setPeriod(to); return; }
+    const ms = Math.max(450, Math.min(1400, Math.abs(to - from) * 25)); let t0 = 0;
+    const step = (ts) => {
+      t0 ||= ts;
+      const t = Math.min(1, (ts - t0) / ms);
+      cur = t < 1 ? from + (to - from) * ease(t) : to;
+      chart.setPeriod(cur);
+      raf = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    raf = requestAnimationFrame(step);
+  }
+  function activate(li) {
+    if (li === active) return;
+    active?.classList.remove("active"); active?.removeAttribute("aria-current");
+    active = li; li.classList.add("active"); li.setAttribute("aria-current", "step");
+    const k = steps.indexOf(li);
+    nav.querySelector(".rail-pos").textContent = li.dataset.i != null ? `${Number(li.dataset.i) + 1} / ${n}` : "";
+    nav.querySelector('[data-go="-1"]').disabled = k === 0;
+    nav.querySelector('[data-go="1"]').disabled = k === steps.length - 1;
+    if (li.dataset.i == null) return;
+    chart.pause?.();
+    glideTo(moments[Number(li.dataset.i)].index);
+  }
+  // Rail: the current card is the one nearest the rail's centre (several can be in view at once).
+  let sraf = 0;
+  const onRailScroll = () => {
+    if (sraf) return;
+    sraf = requestAnimationFrame(() => {
+      sraf = 0;
+      const mid = ol.scrollLeft + ol.clientWidth / 2;
+      activate(steps.reduce((b, li) => (Math.abs(li.offsetLeft + li.offsetWidth / 2 - mid) < Math.abs(b.offsetLeft + b.offsetWidth / 2 - mid) ? li : b)));
+    });
+  };
+  function layout() {
+    // Vertical when the chart fits the viewport, or nearly: up to 140 px of its top (the play
+    // controls; each step names its period) may sit above the viewport while it sticks.
+    // The site header is sticky too, so the chart sticks just below it.
+    const head = document.querySelector("header.site")?.getBoundingClientRect().height || 0;
+    const h = panel.getBoundingClientRect().height, over = h - (innerHeight - head - 24);
+    const next = innerWidth >= 960 && over <= 140 ? "vertical" : "rail";
+    panel.style.top = next === "vertical" ? `${Math.round(head + 12 - Math.max(0, over))}px` : "";
+    if (next === mode) return;
+    mode = next;
+    root.classList.toggle("vertical", mode === "vertical");
+    root.classList.toggle("rail", mode === "rail");
+    io?.disconnect(); io = null;
+    ol.removeEventListener("scroll", onRailScroll);
+    if (mode === "vertical") {
+      // Current step: the one across the middle of the viewport (two can touch the band at once).
+      io = new IntersectionObserver(() => {
+        const mid = innerHeight / 2;
+        const hit = steps.find((li) => { const r = li.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; });
+        if (hit) activate(hit);
+      }, { rootMargin: "-45% 0px -45% 0px" });
+      steps.forEach((li) => io.observe(li));
+    } else { ol.addEventListener("scroll", onRailScroll, { passive: true }); ol.scrollLeft = 0; }
+  }
+  // The reader taking over the chart (pointer or keys) ends any glide; the next step resumes it.
+  const takeOver = () => { stopGlide(); cur = null; };
+  chartRoot.addEventListener("pointerdown", takeOver);
+  chartRoot.addEventListener("keydown", takeOver);
+  nav.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-go]");
+    if (!b) return;
+    const li = steps[Math.max(0, Math.min(steps.length - 1, steps.indexOf(active) + Number(b.dataset.go)))];
+    activate(li);
+    ol.scrollTo({ left: li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
+  });
+  ol.querySelector('[data-act="play"]').addEventListener("click", () => { takeOver(); chart.setPeriod(0, true); chart.play(); });
+  let rt = 0;
+  const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 150); };
+  addEventListener("resize", onResize);
+  layout();
+  activate(steps[0]);
+  return { destroy() { stopGlide(); cancelAnimationFrame(sraf); io?.disconnect(); removeEventListener("resize", onResize); clearTimeout(rt); } };
 }
 const $ = (s) => document.querySelector(s);
