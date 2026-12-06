@@ -1509,3 +1509,85 @@ test("sharing screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip: !pro
     await ctx.close();
   }
 });
+
+// ---- Reduce motion (WCAG 2.2.2) ----
+test("Reduce motion: stops thumbnails at their end state, is remembered, and resumes", async () => {
+  const { p, ctx, errors } = await storyPage({ width: 1280 });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.goto(BASE);
+  const first = '.story-card[data-slug="visitors-recovery"] .story-thumb';
+  await p.locator(`${first} svg`).waitFor({ timeout: 15000 });
+  await p.locator(first).scrollIntoViewIfNeeded();
+  const btn = p.getByRole("button", { name: "Reduce motion" });
+  assert.equal(await btn.getAttribute("aria-pressed"), "false");
+  await btn.click();
+  assert.equal(await btn.getAttribute("aria-pressed"), "true");
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.motion), "off");
+  // Settled on the last period, and still.
+  assert.equal(await thumbLabel(p, first), "Jun 2026");
+  await p.waitForTimeout(900);
+  assert.equal(await thumbLabel(p, first), "Jun 2026");
+  // Remembered on reload: still paused, cards drawn at their end state, nothing fading in.
+  await p.reload();
+  await p.locator(`${first} svg`).waitFor({ timeout: 15000 });
+  assert.equal(await p.getByRole("button", { name: "Reduce motion" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await thumbLabel(p, first), "Jun 2026");
+  assert.equal(await p.locator(".story-card").first().evaluate((el) => getComputedStyle(el).opacity), "1");
+  // Back on: thumbnails play again.
+  await p.getByRole("button", { name: "Reduce motion" }).click();
+  await p.locator(first).scrollIntoViewIfNeeded();
+  await p.waitForFunction((sel) => document.querySelector(`${sel} .thumb-label`)?.textContent !== "Jun 2026", first, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("Reduce motion: stops a playing story chart and makes walk-through moments jump", async () => {
+  const { p, ctx, errors } = await storyPage({ only: ["visitors-recovery"] });
+  await p.goto(BASE + "#/story/visitors-recovery");
+  await p.waitForFunction(() => document.querySelector("#story-chart .play").getAttribute("aria-pressed") === "true", null, { timeout: 5000 });
+  await p.getByRole("button", { name: "Reduce motion" }).click();
+  assert.equal(await p.locator("#story-chart .play").getAttribute("aria-pressed"), "false", "chart paused");
+  const before = await p.locator("#story-chart .period-out").textContent();
+  await p.waitForTimeout(700);
+  assert.equal(await p.locator("#story-chart .period-out").textContent(), before);
+  await watchPeriods(p);
+  await centreStep(p, 1);
+  await p.locator('.step[data-i="1"].active').waitFor();
+  await p.waitForTimeout(500);
+  const target = await p.locator('.step[data-i="1"] .step-at').textContent();
+  assert.deepEqual((await p.evaluate(() => [...new Set(window.__seen)])).filter((x) => x !== before), [target], "jumped");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("Reduce motion: Save-Data starts paused (and can be turned on); hidden when the system asks for reduced motion", async () => {
+  {
+    const { p, ctx } = await storyPage();
+    await p.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true }, configurable: true }));
+    await p.goto(BASE);
+    const btn = p.getByRole("button", { name: "Reduce motion" });
+    assert.equal(await btn.getAttribute("aria-pressed"), "true");
+    assert.equal(await p.evaluate(() => document.documentElement.dataset.motion), "off");
+    await btn.click();
+    assert.equal(await p.evaluate(() => document.documentElement.dataset.motion), "on");
+    await ctx.close();
+  }
+  {
+    const { p, ctx } = await storyPage({ reducedMotion: "reduce" });
+    await p.goto(BASE);
+    assert.equal(await p.locator("#motion-toggle").isHidden(), true);
+    assert.equal(await p.evaluate(() => document.documentElement.dataset.motion), "off");
+    await ctx.close();
+  }
+});
+
+test("Reduce motion fits the header at 390 with a visible icon and a constant accessible name", async () => {
+  const { p, ctx } = await storyPage({ width: 390 });
+  await p.goto(BASE);
+  const b = await p.locator("#motion-toggle").boundingBox();
+  assert.ok(b.x + b.width <= 390 - 8 && b.width >= 36 && b.height >= 36, JSON.stringify(b));
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
+  await p.locator("#motion-toggle").click();
+  assert.equal(await p.getByRole("button", { name: "Reduce motion" }).getAttribute("aria-pressed"), "true");
+  await ctx.close();
+});

@@ -3,6 +3,7 @@
 //         x: { label, unit, scale }, y: { label, unit, scale }, guides?: [{ kind: "yield" | "ratio", value, label }],
 //         size: { constant: true } | { constant: false, label, unit, max } }
 // When sized, bubble AREA is proportional to the size value (radius ∝ √value).
+import { reducedMotion, onMotionChange } from "./motion.js";
 import { niceTicks, formatNumber } from "./parse.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -87,7 +88,7 @@ export const HIGHLIGHT_COLOURS = ["#1b2326", "#b83a4b", "#6a4ce2"];
  * opts: { autoplay = true, msPerPeriod = 450, describe, state: { hl, groups }, onState(state) }
  */
 export function mountBubble(root, data, opts = {}) {
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = () => reducedMotion();
   const msPer = opts.msPerPeriod ?? 450;
   const N = data.periods.length;
   let f = 0, playing = false, raf = 0, lastTs = 0, stepTimer = 0;
@@ -281,7 +282,7 @@ export function mountBubble(root, data, opts = {}) {
       c.setAttribute("aria-label", vi ? `${e.label}, ${data.periods[i]}: ${data.x.label} ${money(vi[0], data.x.unit)}, ${data.y.label} ${money(vi[1], data.y.unit)}${sized ? `, ${data.size.label} ${vi[2] == null ? "not available" : fmtN(vi[2])}` : ""}${e.group && groupIndex.has(e.group) ? `, ${groupItems[groupIndex.get(e.group)].label}` : ""}${k >= 0 ? ", highlighted" : ""}` : `${e.label}: no data for ${data.periods[i]}`);
     }
     // Labels: every frame when paused or stepping; every 3rd frame while tweening.
-    if (!playing || reduce || frameNo++ % 3 === 0 || !lastPlace) {
+    if (!playing || reduce() || frameNo++ % 3 === 0 || !lastPlace) {
       const items = [];
       for (const [id, p] of pos) {
         const e = byId.get(id), t = labels.get(id);
@@ -345,7 +346,7 @@ export function mountBubble(root, data, opts = {}) {
     if (f >= N - 1) f = 0;
     playing = true;
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
-    if (reduce) {
+    if (reduce()) {
       // Reduced motion: step one period at a time, no tweening.
       const tick = () => { if (!playing) return; setPeriod(Math.round(f) + 1); if (f >= N - 1) return pause(); stepTimer = setTimeout(tick, Math.max(700, msPer * 2)); };
       stepTimer = setTimeout(tick, Math.max(700, msPer * 2));
@@ -371,13 +372,15 @@ export function mountBubble(root, data, opts = {}) {
   const ro = new ResizeObserver(() => { if (Math.round(plot.clientWidth) !== W) build(); });
   ro.observe(plot);
   build();
-  if (opts.autoplay !== false && !reduce) setTimeout(play, 600);
+  const autoT = opts.autoplay !== false && !reduce() ? setTimeout(play, 600) : 0;
+  // "Reduce motion" stops a playing chart where it is.
+  const offMotion = onMotionChange((off) => { clearTimeout(autoT); if (off && playing) pause(); });
   return {
-    destroy() { pause(); ro.disconnect(); },
+    destroy() { pause(); ro.disconnect(); offMotion(); clearTimeout(autoT); },
     setPeriod, play, pause,
     get highlight() { return { hl: hl.slice(), groups: [...groupsOn] }; },
     get playing() { return playing; },
     get period() { return Math.round(f); },
-    reducedMotion: reduce,
+    get reducedMotion() { return reduce(); },
   };
 }

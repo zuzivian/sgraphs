@@ -12,11 +12,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
  *         across a gap (it holds, then jumps), so no change is implied for years with no data.
  * Returns { plot, live, setPeriod, play, pause, playing, period, reducedMotion, destroy, onDraw(fn) }.
  */
+import { reducedMotion, onMotionChange } from "./motion.js";
+
 export function mountTimeline(root, opts) {
   const labels = opts.labels, N = labels.length;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = () => reducedMotion();
   const msPer = opts.msPerPeriod ?? 450;
-  const tween = opts.tween !== false && !reduce;
+  const tween = () => opts.tween !== false && !reduce();
   let f = Math.max(0, Math.min(N - 1, opts.start ?? 0)), playing = false, raf = 0, lastTs = 0, stepTimer = 0, autoTimer = 0;
   let draw = () => {};
   const times = Array.isArray(opts.times) && opts.times.length === N && opts.times.every(Number.isFinite) ? opts.times : null;
@@ -73,8 +75,8 @@ export function mountTimeline(root, opts) {
     if (f >= N - 1) f = 0;
     playing = true;
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
-    if (!tween) {
-      const wait = reduce ? Math.max(700, msPer * 2) : msPer;
+    if (!tween()) {
+      const wait = reduce() ? Math.max(700, msPer * 2) : msPer;
       const tick = () => { if (!playing) return; setPeriod(Math.round(f) + 1); if (f >= N - 1) return pause(); stepTimer = setTimeout(tick, wait); };
       stepTimer = setTimeout(tick, wait);
     } else { lastTs = 0; raf = requestAnimationFrame(frame); }
@@ -90,6 +92,8 @@ export function mountTimeline(root, opts) {
     live.textContent = `Paused at ${labels[Math.round(f)]}`;
   }
   btn.addEventListener("click", () => (playing ? pause() : play()));
+  // "Reduce motion" stops a playing chart where it is.
+  const offMotion = onMotionChange((off) => { clearTimeout(autoTimer); if (off && playing) pause(); });
   range.addEventListener("input", () => { if (playing) pause(); setPeriod(times ? nearest(Number(range.value)) : Number(range.value), true); });
   plot.addEventListener("keydown", (e) => {
     if (e.target !== plot && e.key !== " ") return; // let focused marks handle their own keys
@@ -100,14 +104,14 @@ export function mountTimeline(root, opts) {
   });
   return {
     plot, live, root,
-    onDraw(fn) { draw = fn; render(); if (opts.autoplay !== false && !reduce) autoTimer = setTimeout(play, 600); },
+    onDraw(fn) { draw = fn; render(); if (opts.autoplay !== false && !reduce()) autoTimer = setTimeout(play, 600); },
     redraw: render,
     setPeriod, play, pause,
     get playing() { return playing; },
     get period() { return Math.round(f); },
     gaps,
     get f() { return f; },
-    reducedMotion: reduce,
-    destroy() { pause(); clearTimeout(autoTimer); },
+    get reducedMotion() { return reduce(); },
+    destroy() { pause(); clearTimeout(autoTimer); offMotion(); },
   };
 }
