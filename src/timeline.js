@@ -13,11 +13,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
  * Returns { plot, live, setPeriod, play, pause, playing, period, reducedMotion, destroy, onDraw(fn) }.
  */
 import { reducedMotion, onMotionChange } from "./motion.js";
+import { periodMs, playhead } from "./motiontokens.js";
 
 export function mountTimeline(root, opts) {
   const labels = opts.labels, N = labels.length;
   const reduce = () => reducedMotion();
-  const msPer = opts.msPerPeriod ?? 450;
+  // One period = one calm eased step (motiontokens: 600–900 ms by grain); line charts sweep at
+  // a constant speed with eased ramps instead (opts.sweep).
+  const msPer = opts.msPerPeriod ?? periodMs(labels);
   const tween = () => opts.tween !== false && !reduce();
   let f = Math.max(0, Math.min(N - 1, opts.start ?? 0)), playing = false, raf = 0, lastTs = 0, stepTimer = 0, autoTimer = 0;
   let draw = () => {};
@@ -60,11 +63,12 @@ export function mountTimeline(root, opts) {
     render();
     if (announce) live.textContent = labels[Math.round(f)];
   }
+  const head = playhead({ N, stepMs: msPer, sweep: Boolean(opts.sweep) });
   function frame(ts) {
     if (!playing) return;
-    const dt = lastTs ? ts - lastTs : 0;
+    const dt = lastTs ? Math.min(100, ts - lastTs) : 0;
     lastTs = ts;
-    f = Math.min(N - 1, f + dt / msPer);
+    f = head.advance(dt);
     render();
     if (f >= N - 1) return pause();
     raf = requestAnimationFrame(frame);
@@ -76,10 +80,11 @@ export function mountTimeline(root, opts) {
     playing = true;
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
     if (!tween()) {
-      const wait = reduce() ? Math.max(700, msPer * 2) : msPer;
+      // Reduced motion: whole periods, one per period duration (no tween).
+      const wait = reduce() ? Math.max(700, msPer) : msPer;
       const tick = () => { if (!playing) return; setPeriod(Math.round(f) + 1); if (f >= N - 1) return pause(); stepTimer = setTimeout(tick, wait); };
       stepTimer = setTimeout(tick, wait);
-    } else { lastTs = 0; raf = requestAnimationFrame(frame); }
+    } else { lastTs = 0; head.reset(f); raf = requestAnimationFrame(frame); }
   }
   function pause() {
     clearTimeout(autoTimer);

@@ -3,7 +3,9 @@
 // units. Nothing is interpolated or carried over: a story with no data for the year says so.
 // Stories are the static JSON the build made; no API calls.
 import { STORIES } from "./stories.js";
-import { loadStory, thumb } from "./storypage.js";
+import { loadStory } from "./storypage.js";
+import { createScene } from "./thumbscene.js";
+import { MOTION, easeInOut } from "./motiontokens.js";
 import { formatNumber } from "./parse.js";
 import { reducedMotion, onMotionChange } from "./motion.js";
 
@@ -154,7 +156,12 @@ export async function renderYear(view, year, { signal } = {}) {
   $("#tm-lo").textContent = String(range.lo); $("#tm-hi").textContent = String(range.hi);
   grid.innerHTML = items.map(({ s }) => `<li class="tm-tile" data-slug="${s.slug}"><span class="eyebrow">${esc(s.kicker)}</span><span class="story-title">${esc(s.title)}</span>
       <span class="story-thumb" aria-hidden="true"></span><p class="tm-at"></p><p class="tm-fact"></p><a class="tm-open"></a></li>`).join("");
-  const svgs = new Map();
+  // One scene per tile (nodes built once, updated in place), so a year change can glide.
+  const scenes = new Map();
+  const sceneFor = (s, d, box) => {
+    if (!scenes.has(s.slug)) { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); box.appendChild(svg); scenes.set(s.slug, createScene(d, svg)); }
+    return scenes.get(s.slug);
+  };
   function show(next, { announce = false } = {}) {
     y = Math.max(range.lo, Math.min(range.hi, next));
     input.value = String(y); input.setAttribute("aria-valuetext", String(y));
@@ -169,9 +176,8 @@ export async function renderYear(view, year, { signal } = {}) {
       const box = li.querySelector(".story-thumb");
       if (i >= 0) {
         shown++;
-        const svg = thumb(d, i, { svg: svgs.get(s.slug) || null });
-        if (!svgs.has(s.slug)) { svgs.set(s.slug, svg); box.appendChild(svg); }
-        box.hidden = false;
+        sceneFor(s, d, box).draw(i);
+        box.hidden = false; box.style.opacity = "";
         li.querySelector(".tm-at").textContent = `Showing ${d.periods[i]}`;
         li.querySelector(".tm-fact").textContent = yearFact(s, d, i) || "";
         const open = li.querySelector(".tm-open");
@@ -189,11 +195,42 @@ export async function renderYear(view, year, { signal } = {}) {
     $("#tm-count").textContent = `${line}.`;
     if (announce) $("#tm-live").textContent = `${y}: ${line}.`;
   }
-  // Play through the years: one year per step (slower with motion reduced); any control stops it.
-  let timer = 0;
+  // Play through the years: each tile glides from this year's period to the next year's (eased,
+  // MOTION.yearMs), tiles gaining or losing data fade, then a short rest. Reduced motion: one
+  // year per step, no glide. Any control stops it.
+  let timer = 0, raf = 0;
   const playBtn = $("#tm-play");
-  const stop = () => { clearTimeout(timer); timer = 0; playBtn.setAttribute("aria-pressed", "false"); playBtn.textContent = "▶ Play through the years"; };
-  const tick = () => { if (y >= range.hi) return stop(); show(y + 1, { announce: false }); timer = setTimeout(tick, reducedMotion() ? 1500 : 800); };
+  const stop = () => {
+    const gliding = raf;
+    clearTimeout(timer); cancelAnimationFrame(raf); timer = 0; raf = 0;
+    playBtn.setAttribute("aria-pressed", "false"); playBtn.textContent = "▶ Play through the years";
+    if (gliding) show(y); // don't leave tiles between two years
+  };
+  const glide = (from, to, done) => {
+    const legs = items.map(({ s, d }) => {
+      const box = grid.querySelector(`[data-slug="${s.slug}"] .story-thumb`), a = yearIndex(d, from), b = yearIndex(d, to);
+      if (a < 0 && b < 0) return null;
+      if (b >= 0) { box.hidden = false; grid.querySelector(`[data-slug="${s.slug}"]`).classList.remove("none"); }
+      return { scene: sceneFor(s, d, box), box, a, b };
+    }).filter(Boolean);
+    let t0 = 0;
+    const frame = (ts) => {
+      t0 ||= ts;
+      const t = Math.min(1, (ts - t0) / MOTION.yearMs), e = easeInOut(t);
+      for (const L of legs) {
+        if (L.a >= 0 && L.b >= 0) L.scene.draw(L.a + (L.b - L.a) * e);
+        else if (L.b >= 0) { L.scene.draw(L.b); L.box.style.opacity = e.toFixed(2); }
+        else { L.scene.draw(L.a); L.box.style.opacity = (1 - e).toFixed(2); }
+      }
+      if (t < 1) raf = requestAnimationFrame(frame); else { raf = 0; done(); }
+    };
+    raf = requestAnimationFrame(frame);
+  };
+  const tick = () => {
+    if (y >= range.hi) return stop();
+    if (reducedMotion()) { show(y + 1); timer = setTimeout(tick, 1500); return; }
+    glide(y, y + 1, () => { show(y + 1); timer = setTimeout(tick, MOTION.yearHoldMs); });
+  };
   playBtn.addEventListener("click", () => {
     if (timer) { stop(); $("#tm-live").textContent = `Stopped at ${y}.`; return; }
     if (y >= range.hi) show(range.lo);

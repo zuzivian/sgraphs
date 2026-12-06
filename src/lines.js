@@ -4,6 +4,7 @@
 // data: { periods: [labels], panels: [{ id, label, unit, series: [{ id, label, values: [n|null] }],
 //   money? (values are S$), digits? (fixed decimals, e.g. a Gini), zero? (false: axis fits the data and says so),
 //   small? (a shorter panel) }] }
+import { sweepMs } from "./motiontokens.js";
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 
@@ -37,7 +38,7 @@ export function mountLines(root, data, opts = {}) {
   const readout = document.createElement("p"); readout.className = "pyramid-readout"; root.appendChild(readout);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this period</summary><div class="lines-table"></div>`; root.appendChild(table);
   const N = data.periods.length;
-  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod ?? Math.max(30, Math.round(9000 / N)), autoplay: opts.autoplay, describe: opts.describe || "Animated line chart" });
+  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod ?? sweepMs(N), sweep: true, autoplay: opts.autoplay, describe: opts.describe || "Animated line chart" });
   let W = 0, parts = null, tableAt = -1;
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;

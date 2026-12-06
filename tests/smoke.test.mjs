@@ -1674,3 +1674,53 @@ test("time machine is reachable from the home shelf and from walk-through moment
   await p.locator("#tm-year").filter({ hasText: "2020" }).waitFor();
   await ctx.close();
 });
+
+// ---- motion quality ----
+/** A mark's centre each animation frame for `ms`. */
+const traceMark = (p, finder, ms) => p.evaluate(({ finder, ms }) => new Promise((res) => {
+  const find = new Function(`return (${finder})`)();
+  const pos = []; const end = performance.now() + ms;
+  (function f(now) { const r = find()?.getBoundingClientRect(); pos.push(r ? [r.left + r.width / 2, r.top + r.height / 2, r.width] : null); if (now < end) requestAnimationFrame(f); else res(pos); })(performance.now());
+}), { finder, ms });
+const jumps = (pos) => pos.slice(1).map((q, i) => (q && pos[i] ? Math.hypot(q[0] - pos[i][0], q[1] - pos[i][1]) + Math.abs(q[2] - pos[i][2]) : 0));
+
+test("motion: a playing bar race glides (small moves every frame, no jumps) at a readable pace", async () => {
+  const { p, ctx, errors } = await storyPage({ only: ["visitors-recovery"] });
+  await p.goto(BASE + "#/story/visitors-recovery?at=Jan%202019");
+  await p.locator(".race-row").first().waitFor({ timeout: 15000 });
+  await p.locator("#story-chart .play").click();
+  const t0 = await p.evaluate(() => performance.now());
+  const d = jumps(await traceMark(p, `() => [...document.querySelectorAll(".race-row")].find((g) => g.querySelector(".race-name")?.textContent === "China")?.querySelector("rect")`, 2500));
+  assert.ok(d.length > 60, "traced");
+  const moving = d.filter((x) => x > 0.05).length / d.length;
+  assert.ok(Math.max(...d) < 10, `largest single-frame move ${Math.max(...d).toFixed(1)}px`);
+  assert.ok(moving > 0.5, `moving in ${Math.round(moving * 100)}% of frames`);
+  // About one month per 600 ms: after ~2.5 s, a handful of months, not dozens.
+  const at = await p.locator("#story-chart .period-out").textContent();
+  const { STORIES } = await import("../src/stories.js");
+  const d0 = JSON.parse(STORY["visitors-recovery"]), moved = d0.periods.indexOf(at) - d0.periods.indexOf("Jan 2019");
+  const secs = ((await p.evaluate(() => performance.now())) - t0) / 1000;
+  assert.ok(moved >= 2 && moved <= Math.ceil(secs / 0.6) + 1, `${moved} months in ${secs.toFixed(1)} s`);
+  assert.ok(STORIES.length);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("motion: home thumbnails update their nodes in place every frame, and loops fade back to the start", async () => {
+  const { p, ctx, errors } = await storyPage();
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await p.goto(BASE);
+  const sel = '.story-card[data-slug="ageing"] .story-thumb';
+  await p.locator(`${sel} svg rect`).first().waitFor({ timeout: 15000 });
+  await p.locator(sel).scrollIntoViewIfNeeded();
+  // The same rect element keeps changing (no rebuild).
+  await p.evaluate((s) => { window.__r = document.querySelector(`${s} svg rect`); window.__w = []; }, sel);
+  for (let k = 0; k < 10; k++) { await p.evaluate(() => window.__w.push(window.__r.getAttribute("width"))); await p.waitForTimeout(60); }
+  assert.equal(await p.evaluate((s) => document.querySelector(`${s} svg rect`) === window.__r, sel), true, "same node");
+  assert.ok(new Set(await p.evaluate(() => window.__w)).size >= 5, "it moved between samples");
+  // At the end of a loop it rests, then fades (class "rewind") rather than jumping to the start.
+  await p.waitForFunction((s) => document.querySelector(s).classList.contains("rewind"), sel, { timeout: 30000 });
+  assert.equal(await p.locator(`${sel} svg`).evaluate((el) => getComputedStyle(el).transitionProperty), "opacity");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

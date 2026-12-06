@@ -25,7 +25,7 @@ export function mountPyramid(root, data, opts = {}) {
   const readout = document.createElement("p"); readout.className = "pyramid-readout"; root.appendChild(readout);
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="pyr-table"></div>`; root.appendChild(table);
-  const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod ?? 380, autoplay: opts.autoplay, describe: opts.describe || "Population pyramid" });
+  const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, describe: opts.describe || "Population pyramid" });
   const B = data.bands.length;
   // Rate mode (unit "%", e.g. labour-force participation): fixed 0–100 scale, rate wording.
   const pct = data.value.unit === "%";

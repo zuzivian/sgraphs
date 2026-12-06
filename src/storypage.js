@@ -1,7 +1,9 @@
 // Story pages (#/story/<slug>) and the home-page Stories shelf. Story data is static JSON
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
 import { STORIES, storyBySlug, storyOfWeek, spotlightFor, momentsFor } from "./stories.js";
-import { playPeriods, revealOnView, reducedMotion, ease } from "./motion.js";
+import { playPeriods, revealOnView, reducedMotion, easeInOut } from "./motion.js";
+import { MOTION, keyframes } from "./motiontokens.js";
+import { createScene, bubbleFrame, groupColour } from "./thumbscene.js";
 import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
 import { mountPyramid } from "./pyramid.js";
@@ -77,12 +79,12 @@ function fillStoryCards(root, { signal } = {}) {
     if (!d) return li.remove();
     const box = li.querySelector(".story-thumb");
     if (box.firstChild) return;
-    // Each card plays its story in miniature (about 6 s a loop) while on screen; pointer scrubs.
-    const N = d.periods.length, svg = thumb(d);
+    // Each card plays its story in miniature while on screen: calm eased steps through about a
+    // year at a time (every real period passes on the way), a rest, then a fade back to the start.
+    const N = d.periods.length, svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     box.appendChild(svg);
-    // Only bubbles glide between periods; other kinds redraw once per period.
-    const glides = d.kind === "bubble" || !d.kind;
-    const player = playPeriods(box, (f) => thumb(d, f, { svg }), { from: 0, to: N - 1, perSecond: Math.max(3, (N - 1) / 6), steps: glides ? 4 : 1 });
+    const scene = createScene(d, svg);
+    const player = playPeriods(box, scene.draw, { from: 0, to: N - 1 });
     scrubbable(box, player, 0, N - 1);
     signal?.addEventListener("abort", () => player.stop());
   }).catch(() => {});
@@ -108,10 +110,17 @@ function renderWeekly(box, { story: s, week }, d, card) {
   // last ~12 periods in a fixed frame (no rescaling while moving); other kinds play from the start.
   const to = sp.index, from = d.kind === "bubble" || !d.kind ? Math.max(0, to - 12) : 0;
   const win = d.kind === "bubble" || !d.kind ? [from, to] : null;
-  const svg = thumb(d, from, { big: true, window: win, labels: false });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   wt.appendChild(svg);
-  const draw = (f, labels = false) => thumb(d, f, { big: true, svg, window: win, labels });
-  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, perSecond: Math.max(2.5, (to - from) / 4), steps: win ? 4 : 1, loop: false, onSettle: () => draw(to, true) });
+  // Moving: a scene (nodes updated in place). Settled: the labelled static picture, drawn from the
+  // same geometry, so nothing shifts when the labels appear.
+  let scene = null;
+  const draw = (f, labels = false) => {
+    if (labels) { scene = null; thumb(d, f, { big: true, svg, window: win, labels: true }); return; }
+    scene ??= createScene(d, svg, { big: true, win });
+    scene.draw(f);
+  };
+  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, frames: keyframes(from, to, MOTION.weekMaxSteps), stepMs: MOTION.weekStepMs, loop: false, onSettle: () => draw(to, true) });
   scrubbable(wt, player, from, to, { onEnd: () => draw(to, true) });
   // Arrow keys on the card scrub too (the card is a link, so Enter still opens the story).
   const link = box.querySelector(".week-card");
@@ -136,12 +145,6 @@ function scrubbable(el, player, from, to, { onEnd } = {}) {
     player.scrubTo(from + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (to - from));
   });
   el.addEventListener("pointerleave", () => { if (player.f >= to) onEnd?.(); player.resume(); });
-}
-/** Colour of a group, matching the story charts: the story's groups in order; "other" is neutral. */
-function groupColour(d, g) {
-  if (g === "other") return "var(--ink-3)";
-  const k = (d.groups?.items || []).findIndex((x) => x.id === g);
-  return k >= 0 ? `var(--series-${(k % 8) + 1})` : null;
 }
 /**
  * Small static picture of a story at one period (default: its last). Also redraws an existing
@@ -181,27 +184,10 @@ export function thumb(d, at = d.periods.length - 1, { big = false, svg: reuse = 
     const m = Math.max(0.5, ...p.values.flat().filter((v) => v != null).map(Math.abs));
     svg.innerHTML = label + p.values.map((row, i) => row.map((v, k) => (v == null || i > last ? "" : `<rect x="${f1(8 + k * w)}" y="${f1(18 + i * h)}" width="${f1(w - 1)}" height="${f1(h)}" fill="${v >= 0 ? `rgb(178 24 43 / ${Math.min(1, v / m).toFixed(2)})` : `rgb(33 102 172 / ${Math.min(1, -v / m).toFixed(2)})`}"/>`)).join("")).join("");
   } else {
-    // Value at a fractional period: linear between the two neighbouring periods when both exist.
-    const i0 = Math.floor(atF), i1 = Math.min(d.periods.length - 1, i0 + 1), t = atF - i0;
-    const valAt = (e) => { const a = e.values[i0], b = e.values[i1]; return a && b ? a.map((v, k) => (v == null || b[k] == null ? v : v + (b[k] - v) * t)) : (t < 0.5 ? a || b : b || a); };
-    const ents = d.entities.filter((e) => valAt(e));
-    const pts = ents.map(valAt);
-    // Big (Story of the week): scale to this period's own spread (or to opts.window's periods
-    // while animating) so bubbles fill the frame, and size them by their data; small cards keep
-    // one frame for every period.
-    const all = win ? d.entities.flatMap((e) => e.values.slice(win[0], win[1] + 1).filter(Boolean)) : big ? pts : d.entities.flatMap((e) => e.values.filter(Boolean));
-    const log = (axis) => big && d[axis]?.scale === "log";
-    const tx = (v, ax) => (log(ax) ? Math.log10(Math.max(v, 1e-9)) : v);
-    const xs = all.map((v) => tx(v[0], "x")), ys = all.map((v) => tx(v[1], "y"));
-    const pad = (lo, hi) => { const p = (hi - lo || 1) * (big ? 0.08 : 0); return [lo - p, hi + p]; };
-    const [ax, bx] = pad(Math.min(...xs), Math.max(...xs)), [ay, by] = pad(Math.min(...ys), Math.max(...ys));
-    const sized = big && d.size && d.size.constant === false && d.size.max > 0;
-    const smax = sized ? Math.max(...all.map((v) => v[2] || 0)) || 1 : 1;
-    const r = (v) => (sized && v[2] ? 2 + 8 * Math.sqrt(v[2] / smax) : big ? 4.5 : 4);
+    // Geometry shared with the animated scenes (thumbscene.bubbleFrame): big pictures scale to
+    // this period's spread (or opts.window's), small cards keep one frame for every period.
     if (big) svg.setAttribute("viewBox", "0 0 240 124");
-    const H0 = big ? 110 : 98, HH = big ? 84 : 74; // big: room for axis captions
-    const at_ = (v) => ({ x: 10 + ((tx(v[0], "x") - ax) / (bx - ax || 1)) * 220, y: H0 - ((tx(v[1], "y") - ay) / (by - ay || 1)) * HH });
-    const order = ents.map((e, i) => ({ e, v: pts[i], ...at_(pts[i]), r: r(pts[i]) })).sort((p, q) => (q.v[2] || 0) - (p.v[2] || 0));
+    const { order } = bubbleFrame(d, atF, { big, win });
     const dot = (o, top) => { const c = big ? groupColour(d, o.e.group) : null; return `<circle cx="${f1(o.x)}" cy="${f1(o.y)}" r="${f1(o.r)}" class="thumb-dot${top ? " labelled" : ""}"${c ? ` style="fill:${c}"` : ""}><title>${esc(o.e.label)}</title></circle>`; };
     if (!big) { svg.innerHTML = label + order.map((o) => dot(o)).join(""); return svg; }
     // Labels: the 3 largest bubbles and the most extreme on each axis (up to 5). Each label is
@@ -351,11 +337,11 @@ function walkthrough(root, chart, moments, d, story) {
     stopGlide();
     const from = index();
     if (reducedMotion() || from === to) { cur = to; chart.setPeriod(to); return; }
-    const ms = Math.max(450, Math.min(1400, Math.abs(to - from) * 25)); let t0 = 0;
+    const ms = Math.min(MOTION.glideMaxMs, MOTION.glideMs + Math.abs(to - from) * 4); let t0 = 0;
     const step = (ts) => {
       t0 ||= ts;
       const t = Math.min(1, (ts - t0) / ms);
-      cur = t < 1 ? from + (to - from) * ease(t) : to;
+      cur = t < 1 ? from + (to - from) * easeInOut(t) : to;
       chart.setPeriod(cur);
       raf = t < 1 ? requestAnimationFrame(step) : 0;
     };

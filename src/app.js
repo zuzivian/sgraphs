@@ -16,6 +16,7 @@ import { renderMoves } from "./moves.js";
 import { annotate, surprisePool, topicLabel } from "./discover.js";
 import { relatedDatasets, storiesOnTopic, EXAMPLE_QUERIES } from "./related.js";
 import { reducedMotion, revealOnView, setMotion, motionPaused, systemReduced, applyMotionAttr, onMotionChange } from "./motion.js";
+import { MOTION, applyMotionTokens } from "./motiontokens.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -101,6 +102,7 @@ function setParams(params, replace = true) {
 // "Reduce motion" in the header (WCAG 2.2.2): stops every looping or autoplaying animation and
 // keeps them stopped on this browser. Hidden when the system already asks for reduced motion.
 function initMotionToggle() {
+  applyMotionTokens();
   applyMotionAttr();
   const b = $("#motion-toggle");
   if (!b) return;
@@ -611,8 +613,9 @@ function surpriseIds() {
 }
 let surprised = null; // id of the dataset the last surprise landed on (it offers another)
 /**
- * Surprise me: a short reel of dataset titles slows down and lands on the pick, then opens it
- * (about a second). Reduced motion, or no titles yet: opens the pick at once.
+ * Surprise me: a slot-style reel of real dataset titles slides up and settles on the pick
+ * (transform only, eased out over MOTION.reelMs), then opens it. Reduced motion, or no titles
+ * yet: opens the pick at once.
  */
 function surprise(btn) {
   if (btn.dataset.busy) return;
@@ -620,21 +623,20 @@ function surprise(btn) {
   const pick = ids[Math.floor(Math.random() * ids.length)];
   if (!pick) return;
   const go = () => { surprised = pick; location.hash = `#/d/${pick}`; };
-  const named = ids.map((id) => state.byId.get(id)?.name).filter(Boolean);
-  if (reducedMotion() || named.length < 5 || !state.byId.get(pick)) return go();
+  const named = ids.filter((id) => id !== pick).map((id) => state.byId.get(id)?.name).filter(Boolean);
+  if (reducedMotion() || named.length < 5 || !state.byId.get(pick) || typeof Element.prototype.animate !== "function") return go();
   btn.dataset.busy = "1";
+  const titles = [...Array(MOTION.reelTitles - 1)].map(() => named[Math.floor(Math.random() * named.length)]).concat(state.byId.get(pick).name);
   const reel = document.createElement("span");
   reel.className = "surprise-reel"; reel.setAttribute("aria-hidden", "true");
+  reel.innerHTML = `<span class="reel-track">${titles.map((t) => `<span class="reel-item">${esc(t)}</span>`).join("")}</span>`;
   btn.parentElement.appendChild(reel);
-  const waits = [45, 50, 60, 70, 85, 105, 130, 165, 210];
-  let k = 0;
-  const spin = () => {
-    if (!reel.isConnected) return;
-    if (k < waits.length) { reel.textContent = named[Math.floor(Math.random() * named.length)]; setTimeout(spin, waits[k++]); return; }
-    reel.textContent = state.byId.get(pick).name; reel.classList.add("landed");
-    setTimeout(() => { reel.remove(); delete btn.dataset.busy; go(); }, 320);
-  };
-  spin();
+  const track = reel.firstChild, rowH = track.firstChild.getBoundingClientRect().height || 20;
+  const anim = track.animate([{ transform: "translateY(0)" }, { transform: `translateY(${-(titles.length - 1) * rowH}px)` }], { duration: MOTION.reelMs, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "forwards" });
+  anim.finished.then(() => {
+    reel.classList.add("landed");
+    setTimeout(() => { reel.remove(); delete btn.dataset.busy; go(); }, 380);
+  }, () => { reel.remove(); delete btn.dataset.busy; });
 }
 
 /** "You might also like" on a dataset page: related datasets, and stories on its topic. */
