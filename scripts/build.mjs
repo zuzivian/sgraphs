@@ -29,13 +29,19 @@ import { REGIONS, TOWN_REGION, areasFromGeoJson, mapTownRegions, outlineFromGeoJ
 import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
+import { sharePage } from "../src/share.js";
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-for (const f of ["index.html", "favicon.svg"]) cpSync(new URL(`../${f}`, import.meta.url), new URL(f, out));
+for (const f of ["index.html", "favicon.svg", "og.png"]) cpSync(new URL(`../${f}`, import.meta.url), new URL(f, out));
 cpSync(new URL("../src/", import.meta.url), new URL("src/", out), { recursive: true });
 console.log("copied site -> dist/");
+// Share pages (dist/s/<slug>.html): link previews for each story. Teaser text now; replaced by
+// the computed hook once the story's data is built below.
+mkdirSync(new URL("s/", out), { recursive: true });
+for (const st of STORIES) writeFileSync(new URL(`s/${st.slug}.html`, out), sharePage(st, null));
+console.log(`share pages: ${STORIES.length} -> dist/s/`);
 
 if (process.env.SKIP_SNAPSHOT) { console.log("SKIP_SNAPSHOT set; no network steps"); process.exit(0); }
 
@@ -587,6 +593,8 @@ if (!process.env.SKIP_STORIES) {
       const story = await make(log);
       const st = story.stats;
       writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
+      const meta = STORIES.find((x) => x.slug === slug);
+      if (meta) writeFileSync(new URL(`s/${slug}.html`, out), sharePage(meta, story));
       console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities}${st.townsSeen ? ` of ${st.townsSeen} seen` : ""}${st.rowsUsed ? ` rowsUsed=${JSON.stringify(st.rowsUsed)}` : ""}`);
       for (const l of lines) console.log(`     ${l}`);
       if (story.facts) console.log(`     facts: ${JSON.stringify(story.facts)}`);

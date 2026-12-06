@@ -1429,3 +1429,83 @@ test("page changes cross-fade with view transitions; parameter-only changes and 
   assert.equal(await run("no-preference"), 2);
   assert.equal(await run("reduce"), 0);
 });
+
+// ---- sharing a moment; Keep exploring ----
+test("?step=N opens a story at that moment, no glide; the URL follows the reader's step", async () => {
+  const { STORIES, momentsFor } = await import("../src/stories.js");
+  const m = momentsFor(STORIES.find((s) => s.slug === "visitors-recovery"), JSON.parse(STORY["visitors-recovery"]));
+  for (const width of [1280, 390]) {
+    const { p, ctx, errors } = await storyPage({ width, only: ["visitors-recovery"] });
+    await p.goto(BASE + "#/story/visitors-recovery?step=3");
+    await p.locator('.step[data-i="2"].active').waitFor();
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), m[2].at, `${width}: straight to the moment`);
+    assert.equal(await p.locator('.step[data-i="2"]').getAttribute("aria-current"), "step");
+    // The moment's card is on screen.
+    await p.waitForTimeout(300);
+    const r = await p.locator('.step[data-i="2"] .step-card').boundingBox();
+    assert.ok(r.y >= 0 && r.y + r.height <= 900 + 1 && r.x >= 0 && r.x + r.width <= width + 1, `${width}: card visible ${JSON.stringify(r)}`);
+    // Moving on updates ?step.
+    if (width > 500) await centreStep(p, 3); else await p.getByRole("button", { name: "Next moment" }).click();
+    await p.waitForFunction(() => /[?&]step=4\b/.test(location.hash));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test("Share on a moment copies a link that reopens the story at that moment", async () => {
+  const { p, ctx, errors } = await storyPage({ only: ["coe"] });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+  await p.goto(BASE + "#/story/coe?step=2");
+  await p.locator('.step[data-i="1"].active').waitFor();
+  const btn = p.locator('.step[data-i="1"] .step-share');
+  assert.match(await btn.getAttribute("aria-label"), /^Share moment 2: /);
+  await btn.click();
+  await p.waitForFunction(() => document.querySelector('.step[data-i="1"] .step-share').textContent.includes("Link copied"));
+  const url = await p.evaluate(() => navigator.clipboard.readText());
+  assert.equal(url, `${BASE}#/story/coe?step=2`);
+  await p.goto("about:blank"); await p.goto(url);
+  await p.locator('.step[data-i="1"].active').waitFor();
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("story pages end with 'Keep exploring': three more stories, animated, same topic first", async () => {
+  const { p, ctx, errors } = await storyPage();
+  await p.goto(BASE + "#/story/ageing");
+  const rail = p.locator("#more-stories");
+  await rail.scrollIntoViewIfNeeded();
+  await p.waitForFunction(() => document.querySelectorAll("#more-stories .story-card .story-thumb svg").length === 3, null, { timeout: 15000 });
+  const slugs = await rail.locator(".story-card").evaluateAll((li) => li.map((x) => x.dataset.slug));
+  assert.equal(slugs.length, 3);
+  assert.equal(slugs[0], "area-ageing");
+  assert.ok(!slugs.includes("ageing"));
+  await rail.locator(".story-card a").first().click();
+  await p.waitForURL(/#\/story\/area-ageing/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a story's share page has preview tags and forwards to the story, keeping the moment", async () => {
+  const { sharePage } = await import("../src/share.js");
+  const { storyBySlug } = await import("../src/stories.js");
+  const { p, ctx } = await storyPage({ only: ["hdb-towns"] });
+  const html = sharePage(storyBySlug("hdb-towns"), JSON.parse(STORY["hdb-towns"]));
+  await p.route("**/s/hdb-towns.html*", (r) => r.fulfill({ contentType: "text/html", body: html }));
+  await p.goto(BASE + "s/hdb-towns.html?step=2");
+  await p.waitForURL(/#\/story\/hdb-towns\?step=2$/);
+  await p.locator('.step[data-i="1"].active').waitFor();
+  await ctx.close();
+});
+
+test("sharing screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip: !process.env.SCREENSHOTS }, async () => {
+  for (const width of [1280, 390]) {
+    const { p, ctx } = await storyPage({ width, reducedMotion: "reduce" });
+    await p.goto(BASE + "#/story/visitors-recovery?step=2");
+    await p.locator('.step[data-i="1"].active').waitFor(); await p.waitForTimeout(400);
+    await p.screenshot({ path: `${process.env.SCREENSHOTS}/prP-moment-${width}.png` });
+    const rail = p.locator("#more-stories"); await rail.scrollIntoViewIfNeeded();
+    await p.waitForFunction(() => document.querySelectorAll("#more-stories .story-thumb svg").length === 3, null, { timeout: 15000 });
+    await rail.screenshot({ path: `${process.env.SCREENSHOTS}/prP-keep-exploring-${width}.png` });
+    await ctx.close();
+  }
+});
