@@ -3,7 +3,7 @@
 These are static mockups that use the site's real stylesheet, with charts drawn from the synthetic test fixtures. Each page is badged "Mockup · synthetic test data", and none of the numbers are real. Every direction is local only: no accounts, no analytics, nothing sent anywhere.
 
 ## A. Poke the chart (a playful home that leads with one big live chart)
-`slice2-A-play-1280.png`, `slice2-A-play-390.png`
+`fun-a-poke-the-chart/1280.png`, `fun-a-poke-the-chart/390.png` (see its README)
 
 The home page opens on one large live chart instead of the Story of the week card.
 
@@ -16,7 +16,7 @@ The home page opens on one large live chart instead of the Story of the week car
 It combines three ideas from the list: the big live chart, richer tap detail with "×" comparisons, and a tactile scrubbable timeline.
 
 ## B. Guess first (draw your guess, then reveal)
-`slice2-B-guess-1280.png` (the reveal), `slice2-B-guess-390.png` (drawing)
+`fun-b-guess-first/1280-reveal.png`, `fun-b-guess-first/390-drawing.png` (see its README)
 
 On a story, the chart stops at a moment and asks: "Your turn: where did it go after Jan 2014?"
 
@@ -26,7 +26,7 @@ On a story, the chart stops at a moment and asks: "Your turn: where did it go af
 - **Scope:** it works for line stories first (COE, throughput, income). Bar races could ask "who's #1 in 2023?".
 
 ## C. Compare two moments, plus a discovery thread
-`slice2-C-compare-1280.png`, `slice2-C-compare-390.png`
+`fun-c-compare-two-moments/1280.png`, `fun-c-compare-two-moments/390.png` (see its README)
 
 - **Compare:** the timeline gets two knobs, A and B. Drag them to compare any two periods. Bars show B solid with A as a dashed outline, labelled "3K → 301K 103×".
 - **Swap/Reset:** these controls let the reader flip or clear the two periods. Tapping a bar shows its full line between A and B. The note says small A values make large ratios.
