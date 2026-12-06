@@ -1601,6 +1601,8 @@ test("time machine: every story in one year, facts from that year, honest gaps, 
   await p.locator(".tm-tile .story-thumb svg").first().waitFor({ timeout: 15000 });
   assert.equal(await p.locator("#tm-year").textContent(), "2020");
   assert.equal(await p.locator(".tm-tile").count(), STORIES.length);
+  const with2020 = STORIES.filter((s) => yearIndex(JSON.parse(STORY[s.slug]), 2020) >= 0).length;
+  assert.equal(await p.locator("#tm-count").textContent(), `${with2020} of 12 stories have 2020 data.`);
   for (const s of STORIES) {
     const d = JSON.parse(STORY[s.slug]), i = yearIndex(d, 2020), li = p.locator(`.tm-tile[data-slug="${s.slug}"]`);
     if (i < 0) { assert.equal(await li.locator(".tm-at").textContent(), "No data for 2020"); continue; }
@@ -1616,7 +1618,11 @@ test("time machine: every story in one year, facts from that year, honest gaps, 
   assert.equal(await hdb.locator(".tm-at").textContent(), "No data for 1985");
   assert.equal(await hdb.locator(".tm-fact").textContent(), "This story covers 2008–2026.");
   assert.equal(await hdb.locator(".story-thumb").isHidden(), true);
-  assert.match(await p.locator("#tm-live").textContent(), /^1985: \d+ of 12 stories have data\.$/);
+  assert.match(await p.locator("#tm-live").textContent(), /^1985: \d+ of 12 stories have 1985 data\.$/);
+  assert.match(await p.locator("#tm-count").textContent(), /^\d+ of 12 stories have 1985 data\.$/);
+  // The slider only offers years where at least 4 stories have data.
+  assert.equal(await p.locator("#tm-range").getAttribute("min"), "1982");
+  assert.equal(await p.locator("#tm-lo").textContent(), "1982");
   // Steps and ends.
   await p.getByRole("button", { name: "Next year" }).click();
   assert.equal(await p.locator("#tm-year").textContent(), "1986");
@@ -1641,7 +1647,7 @@ test("time machine: Play through the years advances and stops; Reduce motion sto
   await p.waitForFunction(() => document.querySelector("#tm-play").getAttribute("aria-pressed") === "false", null, { timeout: 4000 });
   // From the end it starts again at the first year; Reduce motion stops it.
   await play.click();
-  await p.waitForFunction(() => document.querySelector("#tm-year").textContent === "1960");
+  await p.waitForFunction(() => document.querySelector("#tm-year").textContent === "1982");
   await p.getByRole("button", { name: "Reduce motion" }).click();
   assert.equal(await play.getAttribute("aria-pressed"), "false");
   const y = await p.locator("#tm-year").textContent();

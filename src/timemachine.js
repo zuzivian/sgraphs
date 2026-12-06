@@ -88,14 +88,23 @@ export function yearFact(story, d, i) {
   return null;
 }
 
-/** Years to offer: the union of every story's span. Default: the latest year most stories cover. Pure. */
-export function yearRange(datas) {
-  const spans = datas.filter(Boolean).map(yearSpan).filter(([a, b]) => a && b);
-  if (!spans.length) return null;
-  const lo = Math.min(...spans.map((s) => s[0])), hi = Math.max(...spans.map((s) => s[1]));
-  let best = hi, n = -1;
-  for (let y = hi; y >= lo; y--) { const c = spans.filter(([a, b]) => a <= y && y <= b).length; if (c > n) { n = c; best = y; } }
-  return { lo, hi, best };
+/**
+ * Years to offer: from the first to the last year in which at least `min` stories have data
+ * (counted from the periods each story really has, so gaps inside a story count as gaps), so
+ * sparse years aren't a wall of "No data". Default: the latest year most stories cover. If no
+ * year reaches `min`, every covered year is offered. Pure.
+ */
+export function yearRange(datas, { min = 4 } = {}) {
+  const sets = datas.filter(Boolean).map((d) => new Set(d.periods.map(yearOf).filter(Boolean)));
+  if (!sets.length) return null;
+  const all = sets.flatMap((s) => [...s]);
+  const first = Math.min(...all), last = Math.max(...all);
+  const count = (y) => sets.filter((s) => s.has(y)).length;
+  let lo = null, hi = null, best = last, n = -1;
+  for (let y = first; y <= last; y++) { const c = count(y); if (c >= min) { lo ??= y; hi = y; } }
+  if (lo == null) { lo = first; hi = last; }
+  for (let y = hi; y >= lo; y--) { const c = count(y); if (c > n) { n = c; best = y; } }
+  return { lo, hi, best, count };
 }
 
 /** Render the time machine into `view`. Returns a cleanup function. */
@@ -111,6 +120,7 @@ export async function renderYear(view, year, { signal } = {}) {
       <button type="button" class="btn small" id="tm-next" aria-label="Next year">›</button>
       <button type="button" class="btn small" id="tm-play" aria-pressed="false">▶ Play through the years</button>
     </div>
+    <p class="tm-count" id="tm-count"></p>
     <p class="sr-only" aria-live="polite" id="tm-live"></p>
     <ul class="tm-grid" id="tm-grid" role="list"><li class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the stories…</li></ul>`;
   $("#tm-title").focus({ preventScroll: true });
@@ -157,7 +167,9 @@ export async function renderYear(view, year, { signal } = {}) {
         li.querySelector(".tm-open").hidden = true;
       }
     }
-    if (announce) $("#tm-live").textContent = `${y}: ${shown} of ${items.length} stories have data.`;
+    const line = `${shown} of ${items.length} stories have ${y} data`;
+    $("#tm-count").textContent = `${line}.`;
+    if (announce) $("#tm-live").textContent = `${y}: ${line}.`;
   }
   // Play through the years: one year per step (slower with motion reduced); any control stops it.
   let timer = 0;

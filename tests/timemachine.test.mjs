@@ -51,9 +51,19 @@ test("yearFact: one neutral fact per kind, from that period's data only", () => 
   assert.equal(yearFact(storyBySlug("hdb-towns"), { ...h, entities: h.entities.slice(0, 2) }, i), null, "too few towns to give a median");
 });
 
-test("yearRange: the union of the stories' years, defaulting to the latest year most stories cover", () => {
+test("yearRange: only years where at least 4 stories have data (gaps count as gaps); default the latest best-covered year", () => {
   const r = yearRange(Object.values(DATA));
-  assert.deepEqual([r.lo, r.hi], [1960, 2026]);
+  // Industries (1960), prices (1962), trade (1976) and climate (1982): 1982 is the first year with 4.
+  assert.deepEqual([r.lo, r.hi], [1982, 2026]);
+  assert.equal(r.count(1981), 3);
+  assert.ok(r.count(2026) >= 4);
   assert.equal(r.best, 2025);
+  // A story's missing year is not counted for that year.
+  const gap = { periods: ["2003", "2005"] }, full = { periods: ["2003", "2004", "2005"] };
+  const g = yearRange([gap, full, full], { min: 3 });
+  assert.deepEqual([g.lo, g.hi], [2003, 2005]);
+  assert.equal(g.count(2004), 2);
+  // Nothing reaches the minimum: every covered year is offered.
+  assert.deepEqual([yearRange([full], { min: 4 }).lo, yearRange([full], { min: 4 }).hi], [2003, 2005]);
   assert.equal(yearRange([]), null);
 });
