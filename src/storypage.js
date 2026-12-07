@@ -342,7 +342,7 @@ function walkthrough(root, chart, moments, d, story) {
       t0 ||= ts;
       const t = Math.min(1, (ts - t0) / ms);
       cur = t < 1 ? from + (to - from) * easeInOut(t) : to;
-      chart.setPeriod(cur);
+      chart.setPeriod(cur, false, t < 1);
       raf = t < 1 ? requestAnimationFrame(step) : 0;
     };
     raf = requestAnimationFrame(step);
@@ -442,7 +442,10 @@ function walkthrough(root, chart, moments, d, story) {
       if (mode === "vertical") window.scrollTo(0, start.getBoundingClientRect().top + scrollY - innerHeight / 2 + start.offsetHeight / 2);
       else {
         const head = document.querySelector("header.site")?.getBoundingClientRect().height || 0;
-        window.scrollTo(0, panel.getBoundingClientRect().top + scrollY - head - 8);
+        // Phones: bring the plot itself (not the controls above it) just under the header, so
+        // it shows between the header and the docked moments.
+        const plot = panel.querySelector(".bubble-plot, .story-plot") || panel;
+        window.scrollTo(0, plot.getBoundingClientRect().top + scrollY - head - 8);
         ol.scrollLeft = start.offsetLeft - (ol.clientWidth - start.offsetWidth) / 2;
       }
     });

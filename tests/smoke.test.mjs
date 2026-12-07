@@ -1724,3 +1724,43 @@ test("motion: home thumbnails update their nodes in place every frame, and loops
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+// ---- phone QA: touch targets ----
+test("phones (360/390/430): controls are at least 44×44 on the Time machine and walk-throughs; a tap picks a nearby small bubble", async () => {
+  const check = () => {
+    const bad = [];
+    for (const el of document.querySelectorAll("a[href], button, input, select, summary")) {
+      const host = el.tagName === "INPUT" && el.closest("label") ? el.closest("label") : el;
+      const r = host.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (!r.width || !r.height || cs.visibility === "hidden" || el.closest("[hidden], .sr-only, .skip, footer")) continue;
+      if (r.width >= 44 && r.height >= 44) continue;
+      const txt = (el.textContent || "").trim(), parent = el.parentElement;
+      const inline = el.tagName === "A" && cs.display === "inline" && parent && (parent.textContent || "").trim().length > txt.length + 2;
+      if (!inline) bad.push(`${el.tagName} "${(el.getAttribute("aria-label") || txt).slice(0, 30)}" ${Math.round(r.width)}×${Math.round(r.height)}`);
+    }
+    return bad;
+  };
+  for (const width of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    for (const [hash, ready] of [["#/year/2020", ".tm-tile svg"], ["#/story/hdb-towns?step=2", '.step[data-i="1"].active'], ["#/story/visitors-recovery?step=2", '.step[data-i="1"].active']]) {
+      await p.goto("about:blank"); await p.goto(BASE + hash); await p.locator(ready).first().waitFor({ timeout: 15000 });
+      assert.deepEqual(await p.evaluate(check), [], `${width} ${hash}`);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width, `${width} ${hash}: no sideways scroll`);
+    }
+    // Touch: tapping 15 px beside a small bubble highlights it (bubbles keep their true size).
+    await p.goto("about:blank"); await p.goto(BASE + "#/story/hdb-towns?step=2");
+    await p.locator(".bubble-plot circle.bubble").first().waitFor(); await p.locator('.step[data-i="1"].active').waitFor();
+    const target = await p.evaluate(() => { const cs = [...document.querySelectorAll(".bubble-plot circle.bubble")].filter((c) => c.getAttribute("visibility") !== "hidden"); cs.sort((a, b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width); const c = cs[0], r = c.getBoundingClientRect(); return { name: c.getAttribute("aria-label").split(",")[0], x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 }; });
+    await p.locator(".bubble-plot").scrollIntoViewIfNeeded();
+    const box = await p.evaluate((t) => { const el = document.elementFromPoint(t.x + t.r + 12, t.y); return el?.tagName; }, target);
+    if (box !== "circle") {
+      await p.touchscreen.tap(target.x + target.r + 12, target.y);
+      await p.waitForFunction((n) => [...document.querySelectorAll(".hl-chip")].some((b) => b.textContent.includes(n)), target.name, { timeout: 3000 });
+    }
+    await ctx.close();
+  }
+});
