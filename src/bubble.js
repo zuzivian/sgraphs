@@ -94,6 +94,7 @@ export function mountBubble(root, data, opts = {}) {
   const msPer = opts.msPerPeriod ?? periodMs(data.periods);
   const head = playhead({ N: data.periods.length, stepMs: msPer });
   const N = data.periods.length;
+  let moving = false, lastPos = new Map(), autoT = 0; // moving: a caller is gliding; lastPos: bubble centres for touch taps; autoT: pending autoplay
   let f = 0, playing = false, raf = 0, lastTs = 0, stepTimer = 0;
   let hovered = null;
   // Highlighted entities (max 3, each its own colour) and legend groups; both shareable via URL.
@@ -263,6 +264,7 @@ export function mountBubble(root, data, opts = {}) {
     const focus = hl.length || groupsOn.size;
     const isOn = (e) => hl.includes(e.id) || (groupsOn.size && groupsOn.has(e.group));
     const pos = new Map();
+    lastPos = pos;
     for (const { c, e } of circles.values()) {
       const v = valueAt(e.values, f);
       if (!v) { c.setAttribute("visibility", "hidden"); continue; }
@@ -282,14 +284,16 @@ export function mountBubble(root, data, opts = {}) {
       c.style.setProperty("--ring", k >= 0 ? HIGHLIGHT_COLOURS[k] : "var(--ink)");
       c.classList.toggle("dim", Boolean(focus ? !isOn(e) && e !== hovered : hovered && e !== hovered));
       const vi = e.values[i];
-      c.setAttribute("aria-label", vi ? `${e.label}, ${data.periods[i]}: ${data.x.label} ${money(vi[0], data.x.unit)}, ${data.y.label} ${money(vi[1], data.y.unit)}${sized ? `, ${data.size.label} ${vi[2] == null ? "not available" : fmtN(vi[2])}` : ""}${e.group && groupIndex.has(e.group) ? `, ${groupItems[groupIndex.get(e.group)].label}` : ""}${k >= 0 ? ", highlighted" : ""}` : `${e.label}: no data for ${data.periods[i]}`);
+      const ariaKey = `${i}|${k}`;
+      if (c.__aria !== ariaKey) { c.__aria = ariaKey; c.setAttribute("aria-label", vi ? `${e.label}, ${data.periods[i]}: ${data.x.label} ${money(vi[0], data.x.unit)}, ${data.y.label} ${money(vi[1], data.y.unit)}${sized ? `, ${data.size.label} ${vi[2] == null ? "not available" : fmtN(vi[2])}` : ""}${e.group && groupIndex.has(e.group) ? `, ${groupItems[groupIndex.get(e.group)].label}` : ""}${k >= 0 ? ", highlighted" : ""}` : `${e.label}: no data for ${data.periods[i]}`); }
     }
     // Labels: every frame when paused or stepping; every 3rd frame while tweening.
-    if (!playing || reduce() || frameNo++ % 3 === 0 || !lastPlace) {
+    if (!(playing || moving) || reduce() || frameNo++ % 3 === 0 || !lastPlace) {
       const items = [];
       for (const [id, p] of pos) {
         const e = byId.get(id), t = labels.get(id);
-        const w = t.getComputedTextLength?.() || e.label.length * 6.2;
+        // Label text never changes: measure it once (measuring forces layout).
+        const w = t.__w ??= t.getComputedTextLength?.() || e.label.length * 6.2;
         items.push({ id, x: p.x, y: p.y, r: p.r, w, h: 12, priority: sized ? p.size : -p.y, force: hl.includes(id) || e === hovered });
       }
       // Highlighted bubbles are obstacles: other labels never sit on top of them.
@@ -330,8 +334,10 @@ export function mountBubble(root, data, opts = {}) {
     const rows = data.entities.map((e) => [e, e.values[i]]).filter(([, v]) => v).sort((a, b) => b[1][0] - a[1][0]);
     root.querySelector(".bubble-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="Values for ${esc(data.periods[i])}"><table><thead><tr><th scope="col">${esc(opts.entityLabel || "Name")}</th><th scope="col">${esc(data.x.label)}</th><th scope="col">${esc(data.y.label)}</th>${sized ? `<th scope="col">${esc(data.size.label)}</th>` : ""}</tr></thead><tbody>${rows.map(([e, v]) => `<tr><th scope="row">${esc(e.label)}</th><td>${money(v[0], data.x.unit)}</td><td>${money(v[1], data.y.unit)}</td>${sized ? `<td>${v[2] == null ? "–" : fmtN(v[2])}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   }
-  function setPeriod(i, announce) {
+  // moving: a caller is gliding (e.g. the walk-through), so draw like playback.
+  function setPeriod(i, announce, glide = false) {
     f = Math.max(0, Math.min(N - 1, i));
+    moving = glide;
     draw();
     if (announce) live.textContent = data.periods[Math.round(f)];
   }
@@ -356,6 +362,7 @@ export function mountBubble(root, data, opts = {}) {
     } else { lastTs = 0; head.reset(f); raf = requestAnimationFrame(frame); }
   }
   function pause() {
+    clearTimeout(autoT); // a pause (e.g. the walk-through taking over) also cancels a pending autoplay
     playing = false;
     cancelAnimationFrame(raf); clearTimeout(stepTimer);
     f = Math.round(f);
@@ -364,6 +371,17 @@ export function mountBubble(root, data, opts = {}) {
     live.textContent = `Paused at ${data.periods[Math.round(f)]}`;
   }
   btn.addEventListener("click", () => (playing ? pause() : play()));
+  // Touch: bubbles keep their true sizes, so a tap picks the nearest bubble within 22 px
+  // (a 44 px target for even the smallest one).
+  plot.addEventListener("pointerup", (ev) => {
+    if (ev.pointerType === "mouse" || ev.target.closest?.("circle")) return;
+    const ctm = svg?.getScreenCTM?.();
+    if (!ctm) return;
+    const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm.inverse());
+    let best = null, bd = 22;
+    for (const [id, p] of lastPos) { const dd = Math.hypot(p.x - pt.x, p.y - pt.y) - p.r; if (dd < bd) { bd = dd; best = id; } }
+    if (best) toggleHl(best);
+  });
   range.addEventListener("input", () => { if (playing) pause(); setPeriod(Number(range.value), true); });
   root.querySelectorAll("input[data-axis]").forEach((cb) => cb.addEventListener("change", () => { scale[cb.dataset.axis] = cb.checked ? "log" : "linear"; build(); }));
   plot.addEventListener("keydown", (e) => {
@@ -375,7 +393,7 @@ export function mountBubble(root, data, opts = {}) {
   const ro = new ResizeObserver(() => { if (Math.round(plot.clientWidth) !== W) build(); });
   ro.observe(plot);
   build();
-  const autoT = opts.autoplay !== false && !reduce() ? setTimeout(play, 600) : 0;
+  autoT = opts.autoplay !== false && !reduce() ? setTimeout(play, 600) : 0;
   // "Reduce motion" stops a playing chart where it is.
   const offMotion = onMotionChange((off) => { clearTimeout(autoT); if (off && playing) pause(); });
   return {

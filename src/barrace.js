@@ -116,7 +116,7 @@ export function mountBarRace(root, data, opts = {}) {
       gg.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; tl.redraw(); });
       bars.set(e.id, { gg, r, name, val, over, e, y: null });
     }
-    return { V, n, rowH, M, X, x1, bars, bg, total };
+    return { V, n, rowH, M, X, x1, bars, bg, total, ranks: new Map() };
   }
   let hover = null, tableAt = -1;
   function draw(f) {
@@ -124,7 +124,8 @@ export function mountBarRace(root, data, opts = {}) {
     if (!W || !built || built.V !== V) built = build(V);
     const { n, rowH, M, X, x1, bars, bg, total } = built;
     const i = Math.floor(f), j = Math.min(i + 1, data.periods.length - 1), t = f - i;
-    const ri = rankAt(V.entities, V.valueOf, i, n), rj = rankAt(V.entities, V.valueOf, j, n);
+    const rank = (k) => { let r = built.ranks.get(k); if (!r) built.ranks.set(k, (r = rankAt(V.entities, V.valueOf, k, n))); return r; };
+    const ri = rank(i), rj = rank(j);
     const pos = (list) => new Map(list.map((r, k) => [r.e.id, k]));
     const pi = pos(ri), pj = pos(rj);
     bg.textContent = data.periods[Math.round(f)];

@@ -210,6 +210,8 @@ export async function renderYear(view, year, { signal } = {}) {
     const legs = items.map(({ s, d }) => {
       const box = grid.querySelector(`[data-slug="${s.slug}"] .story-thumb`), a = yearIndex(d, from), b = yearIndex(d, to);
       if (a < 0 && b < 0) return null;
+      const r = box.getBoundingClientRect();
+      if (r.bottom < -200 || r.top > innerHeight + 200) return null; // offscreen: show() sets it at the end
       if (b >= 0) { box.hidden = false; grid.querySelector(`[data-slug="${s.slug}"]`).classList.remove("none"); }
       return { scene: sceneFor(s, d, box), box, a, b };
     }).filter(Boolean);

@@ -123,7 +123,8 @@ function render() {
     const ctl = (routeCtl = new AbortController());
     // The time machine loads only when opened, so it adds nothing to the first load.
     const go = r.name === "story" ? renderStory(view, r.slug, { signal: ctl.signal }) : import("./timemachine.js").then((m) => (ctl.signal.aborted ? () => {} : m.renderYear(view, r.year, { signal: ctl.signal })));
-    go.then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); });
+    // Leaving the page while its data is still loading aborts the fetch: that is not an error.
+    go.then((c) => { if (!ctl.signal.aborted) storyCleanup = c; else c?.(); }).catch((e) => { if (e?.name !== "AbortError") throw e; });
   } else if (r.name === "dataset") renderDataset(r);
   else if (r.name === "explore") renderExploreRoute(r);
   else if (r.name === "topics" || r.name === "topic") {
