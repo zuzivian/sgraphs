@@ -6,6 +6,7 @@
 import { reducedMotion, onMotionChange } from "./motion.js";
 import { periodMs, playhead, approach, MOTION } from "./motiontokens.js";
 import { niceTicks, formatNumber } from "./parse.js";
+import { scrollCue } from "./scrollcue.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => {
@@ -141,6 +142,7 @@ export function mountBubble(root, data, opts = {}) {
   const plot = root.querySelector(".bubble-plot"), btn = root.querySelector(".play"), range = root.querySelector("input[type=range]");
   const out = root.querySelector(".period-out"), tip = root.querySelector(".tooltip"), live = root.querySelector("[data-live]");
   const pick = root.querySelector(".hl-pick input"), chips = root.querySelector(".hl-chips"), legend = root.querySelector(".group-legend");
+  scrollCue(legend);
   pick.addEventListener("change", () => {
     const e = data.entities.find((x) => x.label.toLowerCase() === pick.value.trim().toLowerCase());
     if (e && !hl.includes(e.id)) toggleHl(e.id);
@@ -166,7 +168,7 @@ export function mountBubble(root, data, opts = {}) {
   const ext = (i) => [Math.min(...all.map((v) => v[i])), Math.max(...all.map((v) => v[i]))];
   const [x0, x1] = ext(0), [y0, y1] = ext(1);
 
-  let W = 0, H = 0, svg, X, Y, M, circles = new Map(), trail, trailDots, bgLabel, rMax = 26, orderAt = -1;
+  let W = 0, H = 0, svg, X, Y, M, circles = new Map(), trail, trailDots, bgLabel, rMax = 26, orderAt = -1, guideBoxes = [];
   let labelLayer, labels = new Map(), narrowLabels = false, plotBounds = null, frameNo = 0, lastPlace = null;
   function axis(kind, lo, hi, len, start, invert) {
     if (scale[kind] === "log") {
@@ -199,6 +201,7 @@ export function mountBubble(root, data, opts = {}) {
     const clip = el("clipPath", { id: `clip-${opts.id || "b"}` }, el("defs", {}, svg));
     el("rect", { x: M.l, y: M.t, width: iw, height: ih }, clip);
     const guides = el("g", { class: "guides", "clip-path": `url(#clip-${opts.id || "b"})` }, svg);
+    guideBoxes = [];
     for (const gd of data.guides || []) {
       // yield: rent = yield × price / 12; ratio: y = value × x (e.g. 1 = balanced trade).
       const fy = gd.kind === "yield" ? (px) => (gd.value * px) / 12 : gd.kind === "ratio" ? (px) => gd.value * px : null;
@@ -210,7 +213,12 @@ export function mountBubble(root, data, opts = {}) {
       let lab = null;
       for (let i = 40; i >= 0 && !lab; i--) { const px = x0 * 0.5 + ((x1 * 1.5 - x0 * 0.5) * i) / 40, py = fy(px); if (py > 0 && X(px) <= M.l + iw && Y(py) >= M.t + 12 && Y(py) <= M.t + ih) lab = [X(px), Y(py)]; }
       // In the left half of the plot the label runs rightwards from the line, so it never clips.
-      if (lab) { const w = gd.label.length * 6.4, left = lab[0] + 6 + w <= M.l + iw || lab[0] - 4 - w < M.l; el("text", { x: lab[0] + (left ? 6 : -4), y: lab[1] + (left ? 4 : -6), "text-anchor": left ? "start" : "end", class: "guide-label" }, guides).textContent = gd.label; }
+      if (lab) {
+        const w = gd.label.length * 6.4, left = lab[0] + 6 + w <= M.l + iw || lab[0] - 4 - w < M.l, tx = lab[0] + (left ? 6 : -4), ty = lab[1] + (left ? 4 : -6);
+        el("text", { x: tx, y: ty, "text-anchor": left ? "start" : "end", class: "guide-label" }, guides).textContent = gd.label;
+        // Bubble names keep clear of guide labels ("4% gross yield"), so the two never print over each other.
+        guideBoxes.push({ x0: left ? tx : tx - w, x1: left ? tx + w : tx, y0: ty - 10, y1: ty + 3 });
+      }
     }
     trail = el("g", { class: "trails" }, svg);
     trailDots = el("g", { class: "trail-dots" }, svg);
@@ -299,11 +307,14 @@ export function mountBubble(root, data, opts = {}) {
         const e = byId.get(id), t = labels.get(id);
         // Label text never changes: measure it once (measuring forces layout).
         const w = t.__w ??= t.getComputedTextLength?.() || e.label.length * 6.2;
-        items.push({ id, x: p.x, y: p.y, r: p.r, w, h: 12, priority: sized ? p.size : -p.y, force: hl.includes(id) || e === hovered });
+        items.push({ id, x: p.x, y: p.y, r: p.r, w: w + 2, h: 14, priority: sized ? p.size : -p.y, force: hl.includes(id) || e === hovered });
       }
       // Highlighted bubbles are obstacles: other labels never sit on top of them.
-      const obstacles = hl.map((id) => pos.get(id)).filter(Boolean).map((p) => ({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r }));
-      lastPlace = placeLabels(items, { bounds: plotBounds, max: narrowLabels ? 6 : Infinity, obstacles });
+      // Guide labels too.
+      const obstacles = [...guideBoxes, ...hl.map((id) => pos.get(id)).filter(Boolean).map((p) => ({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r }))];
+      // With marks pinned, fewer other names compete with theirs (and those are dimmed).
+      const max = hl.length ? (narrowLabels ? 3 : 10) : narrowLabels ? 6 : Infinity;
+      lastPlace = placeLabels(items, { bounds: plotBounds, max, obstacles });
     }
     for (const [id, t] of labels) {
       const p = pos.get(id), at = lastPlace.get(id);

@@ -6,6 +6,7 @@ import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 import { recoveryAt } from "./storyutil.js";
 import { HIGHLIGHT_COLOURS } from "./bubble.js";
+import { scrollCue } from "./scrollcue.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -53,6 +54,7 @@ export function mountBarRace(root, data, opts = {}) {
   const setPins = (next) => { pins = [...new Set(next)].filter((id) => ids.has(id)).slice(-2); tl?.redraw(); opts.onPin?.(pins.slice()); };
   const legend = document.createElement("div"); legend.className = "group-legend race-legend"; legend.setAttribute("role", "group"); legend.setAttribute("aria-label", data.groups?.label || "Colour");
   root.insertBefore(legend, wrap);
+  scrollCue(legend);
   function renderLegend() {
     legend.innerHTML = groupItems.length
       ? `<span class="legend-title">${esc(data.groups.label)}:</span>` + groupItems.map((g) => `<button type="button" class="legend-item" data-group="${esc(g.id)}" aria-pressed="${groupsOn.has(g.id)}"><span class="swatch" style="--c:${colourOf(g.id)}" aria-hidden="true"></span>${esc(g.label)}</button>`).join("")
