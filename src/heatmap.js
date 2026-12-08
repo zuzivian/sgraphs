@@ -28,7 +28,7 @@ export function mountHeatmap(root, data, opts = {}) {
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="hm-table"></div>`; root.appendChild(table);
   const N = data.periods.length;
-  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, start: opts.start ?? 0, describe: opts.describe || "Calendar heatmap" });
+  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, onPeriod: opts.onPeriod, start: opts.start ?? 0, describe: opts.describe || "Calendar heatmap" });
   const scales = data.panels.map((p) => {
     if (p.scale === "diverging") { const d = divDomain(p.values); return { color: (v) => ramp(DIV, (v + d) / (2 * d)), lo: -d, hi: d, stops: DIV, fmt: (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}` }; }
     const hi = Math.max(...p.values.flat().filter((v) => v != null));
@@ -121,6 +121,6 @@ export function mountHeatmap(root, data, opts = {}) {
   return {
     destroy() { tl.destroy(); ro.disconnect(); },
     get playing() { return tl.playing; }, get period() { return tl.period; },
-    play: tl.play, pause: tl.pause, setPeriod: tl.setPeriod, get reducedMotion() { return tl.reducedMotion; },
+    play: tl.play, pause: tl.pause, setPeriod: tl.setPeriod, scrubTo: tl.scrubTo, get reducedMotion() { return tl.reducedMotion; },
   };
 }

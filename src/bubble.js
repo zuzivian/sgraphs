@@ -4,7 +4,7 @@
 //         size: { constant: true } | { constant: false, label, unit, max } }
 // When sized, bubble AREA is proportional to the size value (radius ∝ √value).
 import { reducedMotion, onMotionChange } from "./motion.js";
-import { periodMs, playhead } from "./motiontokens.js";
+import { periodMs, playhead, approach, MOTION } from "./motiontokens.js";
 import { niceTicks, formatNumber } from "./parse.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -94,7 +94,7 @@ export function mountBubble(root, data, opts = {}) {
   const msPer = opts.msPerPeriod ?? periodMs(data.periods);
   const head = playhead({ N: data.periods.length, stepMs: msPer });
   const N = data.periods.length;
-  let moving = false, lastPos = new Map(), autoT = 0; // moving: a caller is gliding; lastPos: bubble centres for touch taps; autoT: pending autoplay
+  let moving = false, lastPos = new Map(), autoT = 0, target = null, chaseRaf = 0, lastI = -1; // moving: a caller is gliding; lastPos: bubble centres for touch taps; autoT: pending autoplay
   let f = 0, playing = false, raf = 0, lastTs = 0, stepTimer = 0;
   let hovered = null;
   // Highlighted entities (max 3, each its own colour) and legend groups; both shareable via URL.
@@ -107,6 +107,11 @@ export function mountBubble(root, data, opts = {}) {
   const emit = () => opts.onState?.({ hl: hl.slice(), groups: [...groupsOn] });
   function toggleHl(id) {
     hl = hl.includes(id) ? hl.filter((x) => x !== id) : [...hl, id].slice(-3);
+    renderTools(); draw(); emit();
+  }
+  /** Replace the highlighted entities (max 3) from outside, e.g. Poke the chart's quick picks. */
+  function setHighlight(ids) {
+    hl = [...new Set(ids)].filter((id) => byId.has(id)).slice(-3);
     renderTools(); draw(); emit();
   }
   const scale = { x: data.x.scale || "linear", y: data.y.scale || "linear" };
@@ -176,7 +181,7 @@ export function mountBubble(root, data, opts = {}) {
     W = Math.round(plot.clientWidth) || 600;
     const narrow = W < 560;
     rMax = narrow ? 18 : 26;
-    H = (narrow ? 360 : 460) + (sized ? 2 * rMax + 30 : 0);
+    H = (opts.compact ? (narrow ? 300 : 420) : narrow ? 360 : 460) + (sized ? 2 * rMax + 30 : 0);
     // Sized: the legend sits in its own band above the plot, never over the data.
     M = { t: sized ? 2 * rMax + 46 : 16, r: 16, b: 52, l: narrow ? 74 : 84 };
     const iw = W - M.l - M.r, ih = H - M.t - M.b;
@@ -322,10 +327,12 @@ export function mountBubble(root, data, opts = {}) {
       const cur = valueAt(t.values, f); if (cur) pts.push(`${X(cur[0]).toFixed(1)},${Y(cur[1]).toFixed(1)}`);
       el("polyline", { points: pts.join(" "), class: "trail", fill: "none", "data-id": t.id, style: `stroke:${colour}` }, trail);
     }
-    range.value = String(i);
-    range.setAttribute("aria-valuetext", data.periods[i]);
+    const shown = target != null ? Math.round(target) : i; // while chasing, the slider shows where it's going
+    range.value = String(shown);
+    range.setAttribute("aria-valuetext", data.periods[shown]);
     out.textContent = data.periods[i];
     renderTable(i);
+    if (i !== lastI) { lastI = i; opts.onPeriod?.(i); }
   }
   let tableAt = -1;
   function renderTable(i) {
@@ -336,10 +343,32 @@ export function mountBubble(root, data, opts = {}) {
   }
   // moving: a caller is gliding (e.g. the walk-through), so draw like playback.
   function setPeriod(i, announce, glide = false) {
+    stopChase();
     f = Math.max(0, Math.min(N - 1, i));
     moving = glide;
     draw();
     if (announce) live.textContent = data.periods[Math.round(f)];
+  }
+  function stopChase() { cancelAnimationFrame(chaseRaf); chaseRaf = 0; target = null; }
+  /** Scrubbing (slider, arrow keys, callers): ease to period i (reduced motion: jump). */
+  function scrubTo(i) {
+    const t = Math.max(0, Math.min(N - 1, i));
+    if (playing) pause();
+    if (reduce()) return setPeriod(Math.round(t), true);
+    target = t;
+    if (chaseRaf) return;
+    let ts0 = 0;
+    const vmax = (N - 1) / MOTION.scrubFullMs;
+    const step = (ts) => {
+      const dt = ts0 ? Math.min(64, ts - ts0) : 16;
+      ts0 = ts;
+      f = approach(f, target, dt, { vmax });
+      if (f === target) { chaseRaf = 0; target = null; moving = false; draw(); live.textContent = data.periods[Math.round(f)]; return; }
+      moving = true;
+      draw();
+      chaseRaf = requestAnimationFrame(step);
+    };
+    chaseRaf = requestAnimationFrame(step);
   }
   function frame(ts) {
     if (!playing) return;
@@ -352,6 +381,7 @@ export function mountBubble(root, data, opts = {}) {
   }
   function play() {
     if (playing) return;
+    stopChase();
     if (f >= N - 1) f = 0;
     playing = true;
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
@@ -382,13 +412,13 @@ export function mountBubble(root, data, opts = {}) {
     for (const [id, p] of lastPos) { const dd = Math.hypot(p.x - pt.x, p.y - pt.y) - p.r; if (dd < bd) { bd = dd; best = id; } }
     if (best) toggleHl(best);
   });
-  range.addEventListener("input", () => { if (playing) pause(); setPeriod(Number(range.value), true); });
+  range.addEventListener("input", () => { if (playing) pause(); scrubTo(Number(range.value)); });
   root.querySelectorAll("input[data-axis]").forEach((cb) => cb.addEventListener("change", () => { scale[cb.dataset.axis] = cb.checked ? "log" : "linear"; build(); }));
   plot.addEventListener("keydown", (e) => {
     if (e.key === " " || e.key === "Spacebar") { e.preventDefault(); playing ? pause() : play(); return; }
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: 1, ArrowDown: -1 }[e.key];
-    if (step) { e.preventDefault(); if (playing) pause(); setPeriod(Math.round(f) + step, true); return; }
-    if (e.key === "Home" || e.key === "End") { e.preventDefault(); if (playing) pause(); setPeriod(e.key === "Home" ? 0 : N - 1, true); }
+    if (step) { e.preventDefault(); if (playing) pause(); scrubTo(Math.round(target ?? f) + step); return; }
+    if (e.key === "Home" || e.key === "End") { e.preventDefault(); if (playing) pause(); scrubTo(e.key === "Home" ? 0 : N - 1); }
   });
   const ro = new ResizeObserver(() => { if (Math.round(plot.clientWidth) !== W) build(); });
   ro.observe(plot);
@@ -397,8 +427,8 @@ export function mountBubble(root, data, opts = {}) {
   // "Reduce motion" stops a playing chart where it is.
   const offMotion = onMotionChange((off) => { clearTimeout(autoT); if (off && playing) pause(); });
   return {
-    destroy() { pause(); ro.disconnect(); offMotion(); clearTimeout(autoT); },
-    setPeriod, play, pause,
+    destroy() { pause(); stopChase(); ro.disconnect(); offMotion(); clearTimeout(autoT); },
+    setPeriod, play, pause, scrubTo, setHighlight,
     get highlight() { return { hl: hl.slice(), groups: [...groupsOn] }; },
     get playing() { return playing; },
     get period() { return Math.round(f); },

@@ -33,7 +33,24 @@ export const MOTION = {
   revealMs: 700, revealStaggerMs: 70, revealRisePx: 10,
   // Small UI transitions (hover, cards, steps) and the page cross-fade.
   uiMs: 240, pageFadeMs: 260,
+  // Scrubbing (slider, arrow keys, quick picks): the chart eases after the knob with this time
+  // constant, and never crosses the whole timeline faster than scrubFullMs.
+  scrubTauMs: 140, scrubFullMs: 900,
+  // Poke the chart: Shuffle cross-fades to the next story.
+  shuffleMs: 320,
 };
+
+/**
+ * One frame of scrubbing: move f toward target, easing out (an exponential approach with time
+ * constant tauMs), at most vmax periods per ms, landing exactly on target once close. Pure.
+ */
+export function approach(f, target, dtMs, { tauMs = MOTION.scrubTauMs, vmax = Infinity } = {}) {
+  const d = target - f;
+  if (Math.abs(d) < 0.02) return target;
+  const step = d * (1 - Math.exp(-Math.max(0, dtMs) / tauMs));
+  const cap = vmax * dtMs;
+  return f + (Math.abs(step) > cap ? Math.sign(d) * cap : step);
+}
 
 /** The grain of a story's periods: "annual" (2008), "quarterly" (2008 Q1) or "monthly". Pure. */
 export function grainOf(periods) {
@@ -96,4 +113,5 @@ export function applyMotionTokens(root = typeof document !== "undefined" ? docum
   s.setProperty("--reveal-stagger", `${MOTION.revealStaggerMs}ms`);
   s.setProperty("--reveal-rise", `${MOTION.revealRisePx}px`);
   s.setProperty("--dur-page", `${MOTION.pageFadeMs}ms`);
+  s.setProperty("--dur-shuffle", `${MOTION.shuffleMs}ms`);
 }
