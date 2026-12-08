@@ -12,6 +12,7 @@ import { mountPyramid } from "./pyramid.js";
 import { mountHeatmap } from "./heatmap.js";
 import { mountLines } from "./lines.js";
 import { formatNumber } from "./parse.js";
+import { scrollCue } from "./scrollcue.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const MOUNT = { bubble: mountBubble, barrace: mountBarRace, pyramid: mountPyramid, heatmap: mountHeatmap, lines: mountLines };
@@ -108,6 +109,7 @@ export function renderPoke(box, { order, week, first, load, signal }) {
     <p class="sr-only" aria-live="polite" id="poke-live"></p>`;
   box.hidden = false;
   const $ = (sel) => box.querySelector(sel);
+  scrollCue($("#poke-chips"));
   const reduce = () => reducedMotion();
 
   const stopEntrance = () => { cancelAnimationFrame(glideRaf); glideRaf = 0; };

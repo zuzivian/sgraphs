@@ -1894,3 +1894,46 @@ test("phones (360/390/430): controls are at least 44×44 on the Time machine and
     await ctx.close();
   }
 });
+test("phones: swipe rows fade at the edge where more is hidden; bubble names never print over each other or over guide labels", async () => {
+  for (const [w, touch] of [[390, true], [1280, false]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, reducedMotion: "reduce", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+    const p = await ctx.newPage();
+    const errors = []; p.on("pageerror", (e) => errors.push(e.message));
+    await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE);
+    await p.locator("#poke-chart svg").first().waitFor({ timeout: 15000 });
+    const rows = () => p.evaluate(() => [...document.querySelectorAll("#poke-chips, #poke-chart .group-legend")].map((el) => ({ over: el.scrollWidth - el.clientWidth > 2, r: el.classList.contains("cue-r"), l: el.classList.contains("cue-l"), mask: getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage })));
+    for (const r of await rows()) {
+      assert.equal(r.r, r.over, `${w}: a cue exactly when the row overflows`);
+      if (r.over) assert.match(r.mask, /gradient/, "the cue is a visible fade");
+      else assert.equal(r.mask, "none");
+    }
+    if (w < 500) {
+      // Scrolled to the end, the right fade goes and a left one appears.
+      await p.locator("#poke-chart .group-legend").evaluate((el) => { el.scrollLeft = el.scrollWidth; el.dispatchEvent(new Event("scroll")); });
+      await p.waitForFunction(() => document.querySelector("#poke-chart .group-legend").classList.contains("cue-l"));
+      assert.equal(await p.locator("#poke-chart .group-legend").evaluate((el) => el.classList.contains("cue-r")), false);
+    }
+    // Label collisions on the story chart, unpinned and pinned, across periods.
+    const d = JSON.parse(STORY["hdb-towns"]);
+    for (const hl of ["", "&hl=punggol,bishan"]) for (const at of ["2011 Q2", "2016 Q1", "2021 Q3", d.periods.at(-1)]) {
+      await p.goto("about:blank");
+      await p.goto(`${BASE}#/story/hdb-towns?at=${encodeURIComponent(at)}${hl}`);
+      await p.locator("#story-chart circle.bubble").first().waitFor({ timeout: 15000 });
+      await p.waitForTimeout(200);
+      const clash = await p.evaluate(() => {
+        const bs = [...document.querySelectorAll("#story-chart .bubble-label, #story-chart .guide-label")].filter((t) => t.getAttribute("visibility") !== "hidden" && t.textContent).map((t) => ({ t: t.textContent, b: t.getBBox() }));
+        const out = [];
+        for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { const a = bs[i].b, b = bs[j].b; if (Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 1) out.push(`${bs[i].t} × ${bs[j].t}`); }
+        return out;
+      });
+      assert.deepEqual(clash, [], `${w} ${at}${hl}`);
+      if (hl) assert.ok(await p.locator("#story-chart .bubble-label.dim").count() > 0, "unpinned names are dimmed");
+    }
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});

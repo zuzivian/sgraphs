@@ -734,3 +734,8 @@ header.site { view-transition-name: site-header; }
 @media (pointer: coarse), (max-width: 559px) { .thread-next, .thread-forget { min-height: 44px; } .thread-forget { min-width: 44px; } }
 /* Story cards this device has opened */
 .story-card.seen .eyebrow::after { content: " · ✓ Explored"; color: var(--accent); }
+
+/* Swipeable rows (phone legends, quick picks): fade the edge where more is hidden (scrollcue.js). */
+.cue-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.cue-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 56px); mask-image: linear-gradient(to right, transparent, #000 56px); }
+.cue-l.cue-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
