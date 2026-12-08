@@ -350,7 +350,7 @@ const periodIdx = (p) => p.locator(".bubble-controls input[type=range]").inputVa
 /** Scroll the story shelf through the viewport so every lazily loaded thumbnail appears. */
 async function fillShelf(p) {
   for (const li of await p.locator(".story-card").all()) await li.scrollIntoViewIfNeeded().catch(() => {});
-  await p.waitForFunction(() => [...document.querySelectorAll(".story-card")].every((li) => li.querySelector(".story-thumb svg")) && document.querySelector(".week-card svg"), null, { timeout: 15000 });
+  await p.waitForFunction(() => [...document.querySelectorAll(".story-card")].every((li) => li.querySelector(".story-thumb svg")) && document.querySelector("#poke-chart svg"), null, { timeout: 15000 });
   await p.evaluate(() => { window.scrollTo(0, 0); const r = document.querySelector(".story-row"); if (r) r.scrollLeft = 0; });
 }
 const storyShot = async (p, name) => { if (process.env.SCREENSHOTS) await p.screenshot({ path: `${process.env.SCREENSHOTS}/${name}.png`, fullPage: true }); };
@@ -592,9 +592,9 @@ test("story visitors-recovery: % of 2019 view ranks only big markets against a 1
 test("story: shelf shows every story with data; missing story data degrades gracefully", async () => {
   const { p, ctx, errors } = await storyPage();
   await p.goto(BASE);
-  await p.locator(".story-card .thumb-dot, .story-card rect").first().waitFor({ timeout: 15000 });
+  await p.locator(".story-card .story-thumb svg").first().waitFor({ timeout: 15000 });
   await fillShelf(p);
-  assert.equal(await p.locator(".story-card").count() + await p.locator(".week-card").count(), Object.keys(STORY).length, "every story once: in the row or the weekly slot");
+  assert.equal(await p.locator(".story-card").count(), Object.keys(STORY).length, "every story with data has a card (Poke the chart plays one of them live above)");
   await p.locator('.story-card a').first().click();
   await p.waitForURL(/#\/story\//);
   await p.goto(BASE + "#/story/hdb-towns");
@@ -871,10 +871,12 @@ test("record table screenshots at 1280 and 390 (only with SCREENSHOTS)", { skip:
   }
 });
 
-// ---- Story of the week ----
-const { storyOfWeek, spotlightFor, storyBySlug: storyBy } = await import("../src/stories.js");
+// ---- Story of the week: Poke the chart ----
+const { storyOfWeek, spotlightFor, storyBySlug: storyBy, STORIES: ALL_STORIES } = await import("../src/stories.js");
+/** Wait until the Poke card's open link names the given period. */
+const pokeAt = (p, at) => p.waitForFunction((a) => new URLSearchParams((document.querySelector("#poke-open")?.getAttribute("href") || "").split("?")[1] || "").get("at") === a, at, { timeout: 15000 });
 for (const [when, kind] of [["2026-12-04T12:00:00Z", "bubble"], ["2026-12-11T12:00:00Z", "bar race"], ["2027-02-24T12:00:00Z", "lines"]]) {
-  test(`story of the week (${when.slice(0, 10)}, ${kind}): rotates by ISO week, opens paused at its spotlight; no extra requests`, async () => {
+  test(`story of the week (${when.slice(0, 10)}, ${kind}): Poke the chart leads with it live, glides to its spotlight, opens the story there; no extra requests`, async () => {
     const { p, ctx, errors, api } = await storyPage();
     await p.clock.setFixedTime(new Date(when));
     const { story, week } = storyOfWeek(new Date(when));
@@ -882,29 +884,31 @@ for (const [when, kind] of [["2026-12-04T12:00:00Z", "bubble"], ["2026-12-11T12:
     const storyReqs = [];
     p.on("request", (r) => { if (/\/stories\/[^/]+\.json/.test(r.url())) storyReqs.push(r.url()); });
     await p.goto(BASE);
-    const card = p.locator("#story-week .week-card");
-    await card.waitFor({ timeout: 15000 });
-    assert.match(await card.textContent(), new RegExp(`Story of the week · week ${week}`));
-    assert.ok((await card.textContent()).includes(sp.hook), "hook from the story's facts");
-    assert.equal(await card.getAttribute("href"), `#/story/${story.slug}?at=${encodeURIComponent(sp.at)}`);
-    assert.equal(await p.locator(`.story-card[data-slug="${story.slug}"]`).count(), 0, "not shown twice");
+    const card = p.locator("#story-week.poke");
+    await card.locator("#poke-chart svg").first().waitFor({ timeout: 15000 });
+    assert.match(await p.locator("#poke-k").textContent(), new RegExp(`Story of the week · week ${week}`));
+    assert.equal(await p.locator("#poke-h").textContent(), story.title);
+    assert.ok((await p.locator("#poke-hook").textContent()).includes(sp.hook), "hook from the story's facts");
+    await pokeAt(p, sp.at);
+    assert.equal(await p.locator("#poke-chart .period-out").textContent(), sp.at, "settles on the spotlight");
+    const href = await p.locator("#poke-open").getAttribute("href");
+    assert.equal(href.split("?")[0], `#/story/${story.slug}`);
+    assert.deepEqual([...new URLSearchParams(href.split("?")[1])], [["at", sp.at]]);
     await fillShelf(p);
-    assert.equal(new Set(storyReqs).size, storyReqs.length, "each story file fetched at most once (the weekly slot reuses it)");
+    assert.equal(new Set(storyReqs).size, storyReqs.length, "each story file fetched at most once (the card reuses it)");
     assert.equal(storyReqs.length, Object.keys(STORY).length, "after scrolling, every story was fetched exactly once");
-    // Scrolling the shelf brings the featured dataset cards (lazy, row requests) into view; the
-    // story page itself must make none, so count from here.
-    await card.scrollIntoViewIfNeeded();
-    await card.click();
+    await p.locator("#poke-open").scrollIntoViewIfNeeded();
+    await p.locator("#poke-open").click();
     await p.waitForURL(new RegExp(`#/story/${story.slug}`));
     const api0 = api();
     await p.locator("#story-spot:not([hidden])").waitFor({ timeout: 15000 });
     assert.ok((await p.locator("#story-spot").textContent()).includes(sp.hook));
-    assert.equal(await p.locator(".period-out").textContent(), sp.at, "opens at the spotlight period");
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), sp.at, "opens at the spotlight period");
     await p.waitForTimeout(1200);
-    assert.equal(await p.locator(".period-out").textContent(), sp.at, "and stays paused there");
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), sp.at, "and stays paused there");
     const first = JSON.parse(STORY[story.slug]).periods[0];
     await p.getByRole("button", { name: `Play from ${first}` }).click();
-    await p.waitForFunction((a) => document.querySelector(".period-out").textContent !== a, sp.at, { timeout: 8000 });
+    await p.waitForFunction((a) => document.querySelector("#story-chart .period-out").textContent !== a, sp.at, { timeout: 8000 });
     assert.equal(api(), api0, "the story page makes no API calls");
     assert.deepEqual(errors, []);
     await ctx.close();
@@ -927,10 +931,86 @@ test("story of the week: if the week's story has no data in the build, the next 
   await p.clock.setFixedTime(new Date(when));
   const next = storyOfWeek(new Date(when), undefined, (s) => s.slug !== missing).story;
   await p.goto(BASE);
-  const card = p.locator("#story-week .week-card");
-  await card.waitFor({ timeout: 15000 });
-  assert.match(await card.getAttribute("href"), new RegExp(`^#/story/${next.slug}\\?at=`));
+  await p.locator("#poke-chart svg").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#poke-h").textContent(), next.title);
+  assert.match(await p.locator("#poke-open").getAttribute("href"), new RegExp(`^#/story/${next.slug}\\?at=`));
+  await fillShelf(p);
   assert.equal(await p.locator(`.story-card[data-slug="${missing}"]`).count(), 0, "missing story's card removed");
+  // Shuffle skips the missing story too.
+  for (let k = 0; k < 3; k++) {
+    await p.locator("#poke-shuffle").click();
+    await p.waitForFunction(() => !document.querySelector("#poke-shuffle").hasAttribute("aria-busy"));
+    assert.notEqual(await p.locator("#poke-h").textContent(), storyBy(missing).title);
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("Poke the chart (bubbles): tap to pin with a computed comparison, tap another to compare, quick picks, and the open link carries the pins", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z")); // week 49: hdb-towns
+  const d = JSON.parse(STORY["hdb-towns"]);
+  await p.goto(BASE);
+  await pokeAt(p, "2011 Q2");
+  assert.match(await p.locator("#poke-detail").textContent(), /Tap a town in the chart to pin it/);
+  const at = d.periods.indexOf("2011 Q2");
+  const [a, b] = d.entities.filter((e) => e.values[at] && e.values[0]);
+  await p.locator(`#poke-chart circle.bubble[data-id="${a.id}"]`).dispatchEvent("click");
+  const ratio = a.values[at][0] / a.values[0][0];
+  const want = `${ratio >= 9.95 ? Math.round(ratio) : ratio.toFixed(1)}× its ${d.periods[0]} level`;
+  await p.waitForFunction((w) => document.querySelector("#poke-detail").textContent.includes(w), want);
+  assert.match(await p.locator("#poke-detail").textContent(), new RegExp(`${a.label} · 2011 Q2`));
+  assert.match(await p.locator("#poke-detail").textContent(), /Tap another town to compare/);
+  assert.equal(await p.locator(".poke-pin").count(), 1);
+  await p.locator(`#poke-chart circle.bubble[data-id="${b.id}"]`).dispatchEvent("click");
+  const [hi, lo] = a.values[at][0] >= b.values[at][0] ? [a, b] : [b, a], r2 = hi.values[at][0] / lo.values[at][0];
+  await p.waitForFunction((w) => document.querySelector(".poke-d-pair")?.textContent.includes(w), `${hi.label} is ${r2 >= 9.95 ? Math.round(r2) : r2.toFixed(1)}× ${lo.label}`);
+  const href = await p.locator("#poke-open").getAttribute("href");
+  assert.match(href, new RegExp(`^#/story/hdb-towns\\?at=2011\\+Q2&hl=`), href);
+  // Unpin from its chip.
+  await p.locator(`.poke-pin[data-id="${b.id}"]`).click();
+  assert.equal(await p.locator(".poke-pin").count(), 1);
+  // Biggest rise: the town whose resale price grew most, first figure to last; the chart goes to the end.
+  const { biggestRise } = await import("../src/poke.js");
+  const best = biggestRise(d.entities, (e, k) => e.values[k]?.[0] ?? null, d.periods.length, "S$").e;
+  await p.locator('#poke-chips [data-pick="rise"]').click();
+  await p.waitForFunction((l) => document.querySelector("#poke-chart .period-out").textContent === l, d.periods.at(-1));
+  assert.deepEqual(await p.locator(".poke-pin").evaluateAll((bs) => bs.map((x) => x.dataset.id)), [best.id]);
+  // Find a town: pins it alongside.
+  await p.locator("#poke-find").selectOption(a.id);
+  assert.deepEqual(await p.locator(".poke-pin").evaluateAll((bs) => bs.map((x) => x.dataset.id)), [best.id, a.id]);
+  // Top now: the highest resale price in the period shown.
+  await p.locator('#poke-chips [data-pick="top"]').click();
+  const last = d.periods.length - 1, top = d.entities.filter((e) => e.values[last]).sort((x, y) => y.values[last][0] - x.values[last][0])[0];
+  assert.deepEqual(await p.locator(".poke-pin").evaluateAll((bs) => bs.map((x) => x.dataset.id)), [top.id]);
+  // The open link lands on the story with the same highlight.
+  await p.locator("#poke-open").click();
+  await p.waitForURL(/#\/story\/hdb-towns\?/);
+  await p.locator("#story-chart .hl-chip").first().waitFor({ timeout: 15000 });
+  assert.match(await p.locator("#story-chart .hl-chips").textContent(), new RegExp(top.label));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("Poke the chart (bar race): tap a bar to pin it, with its rank and a computed comparison; Shuffle swaps in the next story", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.clock.setFixedTime(new Date("2026-12-11T12:00:00Z")); // week 50: visitors-recovery
+  const d = JSON.parse(STORY["visitors-recovery"]);
+  await p.goto(BASE);
+  const sp = spotlightFor(storyBy("visitors-recovery"), d);
+  await pokeAt(p, sp.at);
+  const row = p.locator("#poke-chart .race-row[visibility=visible]").first();
+  const id = await row.getAttribute("data-id");
+  await row.dispatchEvent("click");
+  await p.waitForFunction((i) => document.querySelector(`#poke-chart .race-row[data-id="${i}"]`).classList.contains("pinned"), id);
+  const txt = await p.locator("#poke-detail").textContent();
+  assert.match(txt, /Visitors: .* · #\d+ of \d+/, txt);
+  assert.match(txt, new RegExp(`its ${d.periods[0]} level`));
+  // Shuffle: the next story in the rotation, announced, with its own chart.
+  const order = (await import("../src/poke.js")).pokeOrder(storyBy("visitors-recovery"));
+  await p.locator("#poke-shuffle").click();
+  await p.waitForFunction((t) => document.querySelector("#poke-h").textContent === t, order[1].story.title);
+  assert.match(await p.locator("#poke-k").textContent(), /^Poke the chart · Shuffled/);
+  assert.equal(await p.locator("#poke-live").textContent(), `Now showing: ${order[1].story.title}`);
+  await p.locator("#poke-chart svg").first().waitFor();
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -1092,7 +1172,7 @@ test("home story shelf loads thumbnails lazily: only cards near the viewport fet
   const reqs = [];
   p.on("request", (r) => { if (/\/stories\/[^/]+\.json/.test(r.url())) reqs.push(r.url()); });
   await p.goto(BASE);
-  await p.locator("#story-week .week-card svg").waitFor({ timeout: 15000 });
+  await p.locator("#poke-chart svg").first().waitFor({ timeout: 15000 });
   await p.waitForTimeout(800);
   assert.ok(reqs.length < Object.keys(STORY).length, `fetched ${reqs.length} of ${Object.keys(STORY).length} before scrolling`);
   await fillShelf(p);
@@ -1100,56 +1180,26 @@ test("home story shelf loads thumbnails lazily: only cards near the viewport fet
   assert.deepEqual(errors, []);
   await ctx.close();
 });
-test("home: Story of the week chart is above the fold and large; hero takes little of the first screen", async () => {
-  for (const [w, h] of [[1280, 800], [390, 844]]) {
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: "reduce" });
+test("home: Poke the chart starts on the first screen and is large; hero takes little of it; no overflow", async () => {
+  for (const [w, h] of [[1280, 800], [390, 844], [360, 740]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: "reduce", ...(w < 500 ? { hasTouch: true, isMobile: true } : {}) });
     const p = await ctx.newPage();
+    await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
     await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
     await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
     await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
     await p.goto(BASE);
-    await p.locator("#story-week .week-card svg").waitFor({ timeout: 15000 });
-    const m = await p.evaluate(() => ({ hero: document.querySelector(".hero").getBoundingClientRect(), chart: document.querySelector("#story-week .week-thumb svg").getBoundingClientRect(), card: document.querySelector("#story-week .week-card").getBoundingClientRect() }));
+    await p.locator("#poke-chart svg").first().waitFor({ timeout: 15000 });
+    const m = await p.evaluate(() => ({ hero: document.querySelector(".hero").getBoundingClientRect(), chart: document.querySelector("#poke-chart .bubble-plot svg").getBoundingClientRect(), card: document.querySelector("#story-week").getBoundingClientRect(), range: document.querySelector("#poke-chart input[type=range]").getBoundingClientRect(), over: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
     assert.equal(await p.locator(".hero h1").textContent(), "Singapore: by the numbers");
     assert.equal(await p.locator("#agency").count(), 0, "agency filter lives in Explore");
-    assert.ok(m.chart.bottom <= h, `${w}: week chart fully on the first screen (bottom ${Math.round(m.chart.bottom)} of ${h})`);
-    if (w >= 1000) {
-      assert.ok(m.hero.height <= h * 0.25, `hero (tagline + controls + status) is ${Math.round(m.hero.height)}px of ${h}`);
-      assert.ok(m.chart.width >= m.card.width * 0.6, `chart is ${Math.round((m.chart.width / m.card.width) * 100)}% of the card`);
-    } else assert.ok(m.chart.width >= m.card.width * 0.8, "full width on phones");
+    assert.equal(m.over, 0, `${w}: no sideways scroll`);
+    assert.ok(m.range.bottom <= h, `${w}: the timeline is on the first screen (${Math.round(m.range.bottom)} of ${h})`);
+    assert.ok(m.chart.top <= (w >= 1000 ? h * 0.8 : h - 80), `${w}: the chart starts on the first screen (top ${Math.round(m.chart.top)} of ${h})`);
+    if (w >= 1000) assert.ok(m.hero.height <= h * 0.25, `hero (tagline + controls + status) is ${Math.round(m.hero.height)}px of ${h}`);
+    assert.ok(m.chart.width >= m.card.width * 0.8, `${w}: chart is ${Math.round((m.chart.width / m.card.width) * 100)}% of the card`);
     await ctx.close();
   }
-});
-test("Story of the week bubbles carry the story's region colours, a few labels and a legend", async () => {
-  const { p, ctx, errors } = await storyPage();
-  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z")); // week 49: hdb-towns (bubble)
-  await p.goto(BASE);
-  await p.locator("#story-week .week-thumb svg circle").first().waitFor({ timeout: 15000 });
-  // The card autoplays into the spotlight period; labels appear once it settles there.
-  await p.locator("#story-week .bubble-name").first().waitFor({ timeout: 15000 });
-  assert.equal(await p.locator("#story-week .thumb-label").textContent(), "2011 Q2", "settled on the spotlight period");
-  const fills = await p.locator("#story-week .week-thumb circle").evaluateAll((cs) => [...new Set(cs.map((c) => c.style.fill))]);
-  assert.ok(fills.length >= 3, `region colours: ${fills.join(", ")}`);
-  const names = await p.locator("#story-week .bubble-name").allTextContents();
-  assert.ok(names.length >= 2 && names.length <= 5, names.join(", "));
-  assert.deepEqual(await p.locator("#story-week .week-legend span").allTextContents(), ["Central", "East", "North", "North-East", "West"]);
-  // Every label sits by its own bubble: its box covers no other bubble, and no two labels overlap.
-  const clash = await p.evaluate(() => {
-    const svg = document.querySelector("#story-week .week-thumb svg");
-    const circles = [...svg.querySelectorAll("circle")].map((c) => ({ x: +c.getAttribute("cx"), y: +c.getAttribute("cy"), r: +c.getAttribute("r"), name: c.querySelector("title")?.textContent }));
-    const out = [], boxes = [];
-    for (const t of svg.querySelectorAll(".bubble-name")) {
-      const b = t.getBBox(), own = circles.filter((c) => t.textContent.startsWith(c.name.slice(0, 15)));
-      for (const c of circles) if (!own.includes(c) && c.x + c.r > b.x + 0.5 && c.x - c.r < b.x + b.width - 0.5 && c.y + c.r > b.y + 0.5 && c.y - c.r < b.y + b.height - 0.5) out.push(`${t.textContent} covers ${c.name}`);
-      for (const q of boxes) if (b.x < q.x + q.width && b.x + b.width > q.x && b.y < q.y + q.height && b.y + b.height > q.y) out.push(`${t.textContent} overlaps another label`);
-      boxes.push(b);
-    }
-    return out;
-  });
-  assert.deepEqual(clash, []);
-  assert.match(await p.locator("#story-week .thumb-axis").first().textContent(), /→|↑/);
-  assert.deepEqual(errors, []);
-  await ctx.close();
 });
 // ---- home motion ----
 const thumbLabel = (p, sel) => p.locator(`${sel} .thumb-label`).first().textContent();
@@ -1189,30 +1239,109 @@ test("home motion: reduced motion shows static end states and no reveal transiti
   assert.equal(await thumbLabel(p, sel), "Jun 2026", "last period, as before");
   await p.waitForTimeout(800);
   assert.equal(await thumbLabel(p, sel), "Jun 2026", "and it doesn't move");
-  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2", "week card shows its spotlight at once");
-  assert.ok(await p.locator("#story-week .bubble-name").count() >= 2, "with its labels");
+  assert.equal(await p.locator("#poke-chart .period-out").textContent(), "2011 Q2", "Poke opens on its spotlight at once");
+  // Scrubbing jumps (no easing) under reduced motion.
+  await p.locator("#poke-chart .bubble-plot").focus();
+  await p.keyboard.press("ArrowLeft");
+  assert.equal(await p.locator("#poke-chart .period-out").textContent(), "2011 Q1");
+  // Shuffle swaps at once, without the cross-fade.
+  await p.locator("#poke-shuffle").click();
+  await p.waitForFunction(() => !document.querySelector("#poke-shuffle").hasAttribute("aria-busy"));
+  assert.equal(await p.locator("#poke-stage").evaluate((el) => getComputedStyle(el).transitionDuration), "0s");
   const op = await p.locator(".story-card").first().evaluate((el) => getComputedStyle(el).opacity);
   assert.equal(op, "1");
   assert.deepEqual(errors, []);
   await ctx.close();
 });
-test("home motion: the week card autoplays to its spotlight, and arrow keys scrub it", async () => {
+test("home motion: Poke glides calmly into its spotlight, and arrow keys and the slider ease the chart (no jumps)", async () => {
   const { p, ctx, errors } = await storyPage({ width: 1280 });
   await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  const d = JSON.parse(STORY["hdb-towns"]);
+  await p.addInitScript(() => {
+    // Record every period the Poke chart shows, and the largest jump of a bubble between frames.
+    window.__seen = []; window.__jump = 0;
+    const tick = () => {
+      const out = document.querySelector("#poke-chart .period-out");
+      if (out && window.__seen.at(-1) !== out.textContent) window.__seen.push(out.textContent);
+      const c = document.querySelector(`#poke-chart circle.bubble[data-id="${window.__id || "ANGMOKIO"}"]`);
+      if (c) { const x = +c.getAttribute("cx"), y = +c.getAttribute("cy"); if (window.__c && window.__track) window.__jump = Math.max(window.__jump, Math.hypot(x - window.__c[0], y - window.__c[1])); window.__c = [x, y]; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
   await p.goto(BASE);
-  await p.locator("#story-week .week-thumb svg").waitFor({ timeout: 15000 });
-  const start = await thumbLabel(p, "#story-week");
-  await p.locator("#story-week .bubble-name").first().waitFor({ timeout: 15000 });
-  assert.notEqual(start, "2011 Q2", `started before the spotlight (${start})`);
-  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2");
-  await p.locator("#story-week .week-card").focus();
+  await pokeAt(p, "2011 Q2");
+  await p.waitForFunction(() => window.__seen.at(-1) === "2011 Q2"); // the recorder samples once a frame
+  const seen = await p.evaluate(() => window.__seen);
+  const at = d.periods.indexOf("2011 Q2");
+  assert.ok(seen.length >= 4 && d.periods.indexOf(seen[0]) < at, `started before the spotlight and passed through periods: ${seen.join(", ")}`);
+  assert.equal(seen.at(-1), "2011 Q2");
+  // Arrow keys ease one period at a time.
+  await p.locator("#poke-chart .bubble-plot").focus();
   await p.keyboard.press("ArrowLeft");
-  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q1");
+  await p.waitForFunction(() => document.querySelector("#poke-chart .period-out").textContent === "2011 Q1");
   await p.keyboard.press("ArrowRight");
-  assert.equal(await thumbLabel(p, "#story-week"), "2011 Q2");
-  assert.ok(await p.locator("#story-week .bubble-name").count() >= 2, "labels back at the spotlight");
+  await p.waitForFunction(() => document.querySelector("#poke-chart .period-out").textContent === "2011 Q2");
+  // A big slider jump eases over several frames: bubbles never leap across the chart in one frame.
+  await p.evaluate(() => { window.__seen = []; window.__jump = 0; window.__track = true; });
+  await p.locator("#poke-chart input[type=range]").evaluate((r, v) => { r.value = String(v); r.dispatchEvent(new Event("input", { bubbles: true })); }, d.periods.length - 1);
+  assert.equal(await p.locator("#poke-chart input[type=range]").inputValue(), String(d.periods.length - 1), "the knob stays where it was dropped");
+  await p.waitForFunction((l) => document.querySelector("#poke-chart .period-out").textContent === l, d.periods.at(-1));
+  const s2 = await p.evaluate(() => ({ seen: window.__seen, jump: window.__jump, w: document.querySelector("#poke-chart svg").getBoundingClientRect().width }));
+  assert.ok(s2.seen.length >= 6, `glided through periods: ${s2.seen.length}`);
+  assert.ok(s2.jump < s2.w * 0.06, `largest bubble step in one frame: ${s2.jump.toFixed(1)} px of a ${Math.round(s2.w)} px chart`);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+test("explored thread: counts stories this device opened, suggests the next, marks cards, and forgets on request; stored locally only", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  const posts = [];
+  p.on("request", (r) => { if (r.method() !== "GET") posts.push(r.url()); });
+  await p.goto(BASE);
+  const home = p.locator("#thread-home");
+  await home.waitFor();
+  assert.match(await home.textContent(), new RegExp(`${ALL_STORIES.length} stories to explore`));
+  assert.match(await home.textContent(), new RegExp(`Start with: ${ALL_STORIES[0].title}`));
+  assert.match(await home.textContent(), /Kept on this device only/);
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/coe");
+  await p.locator("#thread-story:not([hidden])").waitFor({ timeout: 15000 });
+  assert.match(await p.locator("#thread-story").textContent(), new RegExp(`You've explored 1 of ${ALL_STORIES.length} stories`));
+  const ci = ALL_STORIES.findIndex((s) => s.slug === "coe");
+  assert.match(await p.locator("#thread-story .thread-next").textContent(), new RegExp(`Next: ${ALL_STORIES[ci + 1].title}`));
+  assert.equal(await p.locator("#thread-story .thread-dots i.on").count(), 1);
+  assert.equal(await p.locator("#thread-story .thread-dots i.cur").count(), 1);
+  assert.deepEqual(JSON.parse(await p.evaluate(() => localStorage.getItem("sgraphs.explored"))), ["coe"], "only story slugs, in this browser");
+  await p.goto("about:blank");
+  await p.goto(BASE);
+  await p.locator('.story-card.seen[data-slug="coe"]').waitFor({ timeout: 15000 });
+  assert.match(await home.textContent(), new RegExp(`You've explored 1 of ${ALL_STORIES.length}`));
+  assert.match(await p.locator('.story-card[data-slug="coe"] .eyebrow').evaluate((el) => getComputedStyle(el, "::after").content), /Explored/);
+  await home.getByRole("button", { name: /Forget/ }).click();
+  assert.match(await home.textContent(), new RegExp(`${ALL_STORIES.length} stories to explore`));
+  assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.explored")), null);
+  assert.equal(await p.locator(".story-card.seen").count(), 0);
+  assert.deepEqual(posts, [], "nothing is sent anywhere");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("story page scrubbing: dragging the slider eases the chart through the periods between; reduced motion jumps", async () => {
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    const { p, ctx, errors } = await storyPage({ reducedMotion, only: ["visitors-recovery"] });
+    await p.goto(BASE + "#/story/visitors-recovery?at=Jan%202008");
+    await p.locator("#story-chart .race-row").first().waitFor({ state: "attached", timeout: 15000 });
+    await p.evaluate(() => { window.__seen = []; const out = document.querySelector("#story-chart .period-out"); new MutationObserver(() => window.__seen.push(out.textContent)).observe(out, { childList: true, characterData: true, subtree: true }); });
+    await p.locator("#story-chart input[type=range]").evaluate((r) => { r.value = "40"; r.dispatchEvent(new Event("input", { bubbles: true })); });
+    const want = JSON.parse(STORY["visitors-recovery"]).periods[40];
+    await p.waitForFunction((l) => document.querySelector("#story-chart .period-out").textContent === l, want);
+    await p.waitForTimeout(300);
+    const seen = await p.evaluate(() => [...new Set(window.__seen)]);
+    if (reducedMotion === "reduce") assert.deepEqual(seen, [want], "jumps straight there");
+    else assert.ok(seen.length >= 5 && seen.at(-1) === want, `eased through ${seen.length} periods`);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
 });
 
 // ---- story walk-through (scrollytelling) ----
@@ -1304,7 +1433,8 @@ test("walk-through: reduced motion jumps straight to each moment; touching the c
     await centreStep(p, 1);
     await p.locator('.step[data-i="1"].active').waitFor();
     await p.waitForTimeout(150);
-    await p.keyboard.press("ArrowLeft"); // the reader takes over mid-glide
+    await p.keyboard.press("ArrowLeft"); // the reader takes over mid-glide (and eases one period back)
+    await p.waitForTimeout(500);
     const a = await p.locator("#story-chart .period-out").textContent();
     await p.waitForTimeout(700);
     assert.equal(await p.locator("#story-chart .period-out").textContent(), a, "glide stopped");

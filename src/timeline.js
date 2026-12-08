@@ -13,7 +13,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
  * Returns { plot, live, setPeriod, play, pause, playing, period, reducedMotion, destroy, onDraw(fn) }.
  */
 import { reducedMotion, onMotionChange } from "./motion.js";
-import { periodMs, playhead } from "./motiontokens.js";
+import { periodMs, playhead, approach, MOTION } from "./motiontokens.js";
 
 export function mountTimeline(root, opts) {
   const labels = opts.labels, N = labels.length;
@@ -24,6 +24,9 @@ export function mountTimeline(root, opts) {
   const tween = () => opts.tween !== false && !reduce();
   let f = Math.max(0, Math.min(N - 1, opts.start ?? 0)), playing = false, raf = 0, lastTs = 0, stepTimer = 0, autoTimer = 0;
   let draw = () => {};
+  // Scrubbing: the slider, arrow keys and callers' scrubTo() set a target the chart eases toward
+  // (reduced motion: it jumps). While chasing, the slider shows the target, not the frame.
+  let target = null, chaseRaf = 0, chaseTs = 0, lastI = -1;
   const times = Array.isArray(opts.times) && opts.times.length === N && opts.times.every(Number.isFinite) ? opts.times : null;
   const steps = times ? times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b) : [];
   const unit = steps.length ? steps[Math.floor(steps.length / 2)] : 1;
@@ -49,19 +52,42 @@ export function mountTimeline(root, opts) {
     // Across a gap in the data, hold the earlier frame instead of tweening through missing years.
     const fi = Math.floor(f), held = gapAfter(fi) && f !== fi;
     const i = held ? fi : Math.round(f);
-    range.value = String(times ? times[i] : i);
-    range.setAttribute("aria-valuetext", labels[i]);
+    const shown = target != null ? Math.round(target) : i;
+    range.value = String(times ? times[shown] : shown);
+    range.setAttribute("aria-valuetext", labels[shown]);
     out.textContent = labels[i];
     if (gapNote) {
       const g = gapAfter(i) ? [i, i + 1] : gapAfter(i - 1) ? [i - 1, i] : null;
       gapNote.textContent = g ? `No annual data between ${labels[g[0]]} and ${labels[g[1]]}: the chart jumps across those years rather than drawing a change.` : "";
     }
     draw(held ? fi : f);
+    if (i !== lastI) { lastI = i; opts.onPeriod?.(i); }
   }
   function setPeriod(i, announce) {
+    stopChase();
     f = Math.max(0, Math.min(N - 1, i));
     render();
     if (announce) live.textContent = labels[Math.round(f)];
+  }
+  function stopChase() { cancelAnimationFrame(chaseRaf); chaseRaf = 0; target = null; }
+  /** Ease to period i (fractional ok); announces the period when it lands. */
+  function scrubTo(i) {
+    const t = Math.max(0, Math.min(N - 1, i));
+    if (playing) pause();
+    if (!tween()) return setPeriod(Math.round(t), true);
+    target = t;
+    if (chaseRaf) return;
+    chaseTs = 0;
+    const vmax = (N - 1) / MOTION.scrubFullMs;
+    const step = (ts) => {
+      const dt = chaseTs ? Math.min(64, ts - chaseTs) : 16;
+      chaseTs = ts;
+      f = approach(f, target, dt, { vmax });
+      if (f === target) { const t2 = target; chaseRaf = 0; target = null; f = t2; render(); live.textContent = labels[Math.round(f)]; return; }
+      render();
+      chaseRaf = requestAnimationFrame(step);
+    };
+    chaseRaf = requestAnimationFrame(step);
   }
   const head = playhead({ N, stepMs: msPer, sweep: Boolean(opts.sweep) });
   function frame(ts) {
@@ -76,6 +102,7 @@ export function mountTimeline(root, opts) {
   function play() {
     if (playing) return;
     clearTimeout(autoTimer);
+    stopChase();
     if (f >= N - 1) f = 0;
     playing = true;
     btn.textContent = "❚❚ Pause"; btn.setAttribute("aria-label", "Pause"); btn.setAttribute("aria-pressed", "true");
@@ -99,16 +126,16 @@ export function mountTimeline(root, opts) {
   btn.addEventListener("click", () => (playing ? pause() : play()));
   // "Reduce motion" stops a playing chart where it is.
   const offMotion = onMotionChange((off) => { clearTimeout(autoTimer); if (off && playing) pause(); });
-  range.addEventListener("input", () => { if (playing) pause(); setPeriod(times ? nearest(Number(range.value)) : Number(range.value), true); });
+  range.addEventListener("input", () => { if (playing) pause(); scrubTo(times ? nearest(Number(range.value)) : Number(range.value)); });
   plot.addEventListener("keydown", (e) => {
     if (e.target !== plot && e.key !== " ") return; // let focused marks handle their own keys
     if (e.key === " " || e.key === "Spacebar") { e.preventDefault(); playing ? pause() : play(); return; }
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: 1, ArrowDown: -1 }[e.key];
-    if (step) { e.preventDefault(); if (playing) pause(); setPeriod(Math.round(f) + step, true); return; }
-    if (e.key === "Home" || e.key === "End") { e.preventDefault(); if (playing) pause(); setPeriod(e.key === "Home" ? 0 : N - 1, true); }
+    if (step) { e.preventDefault(); if (playing) pause(); scrubTo(Math.round(target ?? f) + step); return; }
+    if (e.key === "Home" || e.key === "End") { e.preventDefault(); if (playing) pause(); scrubTo(e.key === "Home" ? 0 : N - 1); }
   });
   return {
-    plot, live, root,
+    plot, live, root, scrubTo,
     onDraw(fn) { draw = fn; render(); if (opts.autoplay !== false && !reduce()) autoTimer = setTimeout(play, 600); },
     redraw: render,
     setPeriod, play, pause,
@@ -117,6 +144,6 @@ export function mountTimeline(root, opts) {
     gaps,
     get f() { return f; },
     get reducedMotion() { return reduce(); },
-    destroy() { pause(); clearTimeout(autoTimer); offMotion(); },
+    destroy() { pause(); stopChase(); clearTimeout(autoTimer); offMotion(); },
   };
 }

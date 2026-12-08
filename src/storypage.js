@@ -2,7 +2,7 @@
 // pre-built by `npm run build` (dist/stories/<slug>.json): no API calls at runtime.
 import { STORIES, storyBySlug, storyOfWeek, spotlightFor, momentsFor } from "./stories.js";
 import { playPeriods, revealOnView, reducedMotion, easeInOut } from "./motion.js";
-import { MOTION, keyframes } from "./motiontokens.js";
+import { MOTION } from "./motiontokens.js";
 import { createScene, bubbleFrame, groupColour } from "./thumbscene.js";
 import { mountBubble, decodeHighlight, encodeHighlight } from "./bubble.js";
 import { mountBarRace } from "./barrace.js";
@@ -14,6 +14,8 @@ import { CONFIG } from "./config.js";
 import { card, loadSparks } from "./explore.js";
 import { topicLabel } from "./discover.js";
 import { shareUrl, moreStories } from "./share.js";
+import { renderPoke, pokeOrder } from "./poke.js";
+import { renderThread, markCards, markExplored } from "./explored.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const cache = new Map();
@@ -39,9 +41,12 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
     <section class="shelf stories-shelf" aria-labelledby="shelf-stories">
       <div class="story-week" id="story-week" hidden></div>
       <div class="shelf-head"><h2 id="shelf-stories">Stories</h2><p>Hand-picked datasets, animated · <a href="#/year" class="tm-link">Time machine: every story in one year <span aria-hidden="true">→</span></a></p></div>
+      <p class="thread" id="thread-home" hidden></p>
       <ul class="story-row" role="list">${storyCards(STORIES)}</ul>
     </section>`;
   fillStoryCards(root, { signal });
+  renderThread(root.querySelector("#thread-home"));
+  markCards(root);
   // Story of the week: try the rotation in order until a story's data loads and has a spotlight
   // (usually the first one), so the slot costs one request and never opens a missing story.
   (async () => {
@@ -53,8 +58,8 @@ export function renderStoryShelf(root, { signal, now = new Date() } = {}) {
       if (signal?.aborted) return;
       if (!d || !spotlightFor(st, d)) continue;
       const wk = storyOfWeek(now, STORIES, (x) => x === st);
-      const card = root.querySelector(`.story-card[data-slug="${st.slug}"]`);
-      if (card) renderWeekly(root.querySelector("#story-week"), wk, d, card);
+      // Poke the chart: the week's story as the big live chart; Shuffle walks the rotation.
+      renderPoke(root.querySelector("#story-week"), { order: pokeOrder(st), week: wk.week, first: d, load: (slug) => loadStory(slug, { signal }), signal });
       return;
     }
   })();
@@ -96,47 +101,6 @@ function fillStoryCards(root, { signal } = {}) {
     signal?.addEventListener("abort", () => io.disconnect());
   } else cards.forEach(fill);
 }
-function renderWeekly(box, { story: s, week }, d, card) {
-  const sp = spotlightFor(s, d);
-  if (!sp || !box) return;
-  box.innerHTML = `<a href="#/story/${s.slug}?at=${encodeURIComponent(sp.at)}" class="week-card">
-      <span class="week-text"><span class="eyebrow">Story of the week · week ${week} · ${esc(s.kicker)}</span>
-        <span class="week-title">${esc(s.title)}</span>
-        <span class="week-hook">${esc(sp.hook)}</span>
-        <span class="story-cta">Open at ${esc(sp.at)} <span aria-hidden="true">→</span></span></span>
-      <span class="week-thumb" aria-hidden="true"></span></a>`;
-  const wt = box.querySelector(".week-thumb");
-  // Autoplay into the spotlight moment, then settle there with labels. Bubble charts play the
-  // last ~12 periods in a fixed frame (no rescaling while moving); other kinds play from the start.
-  const to = sp.index, from = d.kind === "bubble" || !d.kind ? Math.max(0, to - 12) : 0;
-  const win = d.kind === "bubble" || !d.kind ? [from, to] : null;
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  wt.appendChild(svg);
-  // Moving: a scene (nodes updated in place). Settled: the labelled static picture, drawn from the
-  // same geometry, so nothing shifts when the labels appear.
-  let scene = null;
-  const draw = (f, labels = false) => {
-    if (labels) { scene = null; thumb(d, f, { big: true, svg, window: win, labels: true }); return; }
-    scene ??= createScene(d, svg, { big: true, win });
-    scene.draw(f);
-  };
-  const player = playPeriods(wt, (f) => draw(f, f >= to), { from, to, frames: keyframes(from, to, MOTION.weekMaxSteps), stepMs: MOTION.weekStepMs, loop: false, onSettle: () => draw(to, true) });
-  scrubbable(wt, player, from, to, { onEnd: () => draw(to, true) });
-  // Arrow keys on the card scrub too (the card is a link, so Enter still opens the story).
-  const link = box.querySelector(".week-card");
-  link.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const f = Math.round(player.f) + (e.key === "ArrowRight" ? 1 : -1);
-    player.scrubTo(Math.max(from, Math.min(to, f)));
-    if (Math.round(player.f) >= to) draw(to, true);
-  });
-  const items = (d.groups?.items || []).filter((g) => d.entities.some((e) => e.group === g.id));
-  if (items.length > 1) wt.insertAdjacentHTML("beforeend", `<span class="week-legend">${items.map((g) => `<span><i style="background:${groupColour(d, g.id)}"></i>${esc(g.label)}</span>`).join("")}</span>`);
-  box.hidden = false;
-  card.remove(); // it is in the big slot; don't show it twice
-}
-
 /** Pointer scrubbing over a thumbnail: horizontal position picks the period; leaving resumes. */
 function scrubbable(el, player, from, to, { onEnd } = {}) {
   el.addEventListener("pointermove", (e) => {
@@ -233,6 +197,7 @@ export async function renderStory(view, slug, { signal } = {}) {
   document.title = `${s.title} · SGraphs`;
   view.innerHTML = `
     <nav class="crumbs"><a href="#/">← SGraphs</a></nav>
+    <p class="thread" id="thread-story" hidden></p>
     <article class="story">
       <header class="ds-head"><p class="eyebrow">Story · ${esc(s.kicker)}</p><h1 id="story-title" tabindex="-1">${esc(s.title)}</h1>
         <div class="story-narrative" id="story-narrative"></div></header>
@@ -257,6 +222,9 @@ export async function renderStory(view, slug, { signal } = {}) {
     $("#story-chart").innerHTML = `<div class="chart-state cant"><div><strong>This story's data isn't in this build yet.</strong><br>It is computed when the site is built from data.gov.sg.</div></div>`;
     return () => {};
   }
+  markExplored(slug);
+  renderThread($("#thread-story"), slug);
+  markCards($("#more-stories"));
   $("#story-narrative").innerHTML = (s.narrative(d.facts, d) || []).map((p) => `<p>${esc(p)}</p>`).join("");
   $("#story-notice").innerHTML = (s.notice(d.facts, d) || []).map((p) => `<li>${esc(p)}</li>`).join("");
   $("#story-caveats").innerHTML = (typeof s.caveats === "function" ? s.caveats(d.facts, d) : s.caveats).map((c) => `<li>${esc(c)}</li>`).join("");

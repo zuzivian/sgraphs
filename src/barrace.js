@@ -5,6 +5,7 @@
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 import { recoveryAt } from "./storyutil.js";
+import { HIGHLIGHT_COLOURS } from "./bubble.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -45,6 +46,11 @@ export function mountBarRace(root, data, opts = {}) {
   const gIndex = new Map(groupItems.map((g, k) => [g.id, k]));
   const colourOf = (id) => (id === "other" ? "var(--ink-3)" : gIndex.has(id) ? `var(--series-${(gIndex.get(id) % 8) + 1})` : "var(--series-1)");
   let groupsOn = new Set((opts.state?.groups || []).filter((g) => gIndex.has(g)));
+  // Pinned bars (max 2; Poke the chart): a click or tap on a row toggles its pin. Each gets a ring
+  // in its highlight colour. The data table and the caller's picker are the keyboard route.
+  const ids = new Set(data.entities.map((e) => e.id));
+  let pins = (opts.pins || []).filter((id) => ids.has(id)).slice(-2);
+  const setPins = (next) => { pins = [...new Set(next)].filter((id) => ids.has(id)).slice(-2); tl?.redraw(); opts.onPin?.(pins.slice()); };
   const legend = document.createElement("div"); legend.className = "group-legend race-legend"; legend.setAttribute("role", "group"); legend.setAttribute("aria-label", data.groups?.label || "Colour");
   root.insertBefore(legend, wrap);
   function renderLegend() {
@@ -67,6 +73,7 @@ export function mountBarRace(root, data, opts = {}) {
     if (start < 0) start = 0;
     tl = mountTimeline(wrap, {
       labels, start, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay !== false && !tlMounted,
+      onPeriod: (i) => opts.onPeriod?.(i + V.from),
       describe: `${opts.describe || "Bar race"} (${V.label} view)`,
       extraControls: `<span class="seg" role="radiogroup" aria-label="Measure">${Object.entries(views).map(([k, v]) => `<label><input type="radio" name="race-mode-${opts.id || "r"}" value="${k}"${k === mode ? " checked" : ""}><span>${esc(v.label)}</span></label>`).join("")}</span>`,
     });
@@ -114,6 +121,7 @@ export function mountBarRace(root, data, opts = {}) {
       const over = el("text", { dy: "0.32em", class: "race-over", "text-anchor": "end" }, gg);
       gg.addEventListener("pointerenter", () => { hover = e; tl.redraw(); });
       gg.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; tl.redraw(); });
+      if (opts.onPin) gg.addEventListener("click", () => setPins(pins.includes(e.id) ? pins.filter((x) => x !== e.id) : [...pins, e.id]));
       bars.set(e.id, { gg, r, name, val, over, e, y: null });
     }
     return { V, n, rowH, M, X, x1, bars, bg, total, ranks: new Map() };
@@ -149,6 +157,9 @@ export function mountBarRace(root, data, opts = {}) {
       const z = X(0), xe = X(v), w = Math.max(1, Math.abs(xe - z));
       r.setAttribute("y", M.t + 4); r.setAttribute("x", Math.min(z, xe).toFixed(1)); r.setAttribute("width", w.toFixed(1));
       r.classList.toggle("active", hover === e);
+      const pk = pins.indexOf(e.id);
+      gg.classList.toggle("pinned", pk >= 0);
+      if (pk >= 0) gg.style.setProperty("--ring", HIGHLIGHT_COLOURS[pk]); else gg.style.removeProperty("--ring");
       gg.classList.toggle("dim", Boolean(groupsOn.size && !groupsOn.has(e.group) && hover !== e));
       name.setAttribute("y", M.t + rowH / 2);
       val.setAttribute("x", (Math.max(z, xe) + 6).toFixed(1)); val.setAttribute("y", M.t + rowH / 2); val.textContent = V.fmt(v);
@@ -193,6 +204,11 @@ export function mountBarRace(root, data, opts = {}) {
     get timeline() { return tl; },
     // Index into data.periods (the % of 2019 view starts later; clamp to it).
     setPeriod: (i, announce) => tl.setPeriod(Math.max(0, i - views[mode].from), announce),
+    scrubTo: (i) => tl.scrubTo(Math.max(0, i - views[mode].from)),
+    setPinned: setPins,
+    get pinned() { return pins.slice(); },
+    /** The current view: { id, label, unit, valueOf(e, i), entities, fmt, from } (for callers' readouts). */
+    get view() { const V = views[mode]; return { id: mode, label: V.label, unit: V.unit ?? (V.pct || V.ref ? "%" : ""), valueOf: V.valueOf, entities: V.entities, fmt: V.fmt, from: V.from, top: V.top }; },
     play: () => tl.play(), pause: () => tl.pause(),
     get mode() { return mode; },
     get playing() { return tl.playing; },
