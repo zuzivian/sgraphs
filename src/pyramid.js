@@ -4,6 +4,7 @@
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 import { medianAge } from "./storyutil.js";
+import { deltaText } from "./delta.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -25,7 +26,7 @@ export function mountPyramid(root, data, opts = {}) {
   const readout = document.createElement("p"); readout.className = "pyramid-readout"; root.appendChild(readout);
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="pyr-table"></div>`; root.appendChild(table);
-  const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, onPeriod: opts.onPeriod, describe: opts.describe || "Population pyramid" });
+  const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, onPeriod: opts.onPeriod, describe: opts.describe || "Population pyramid", compare: opts.compare });
   const B = data.bands.length;
   // Rate mode (unit "%", e.g. labour-force participation): fixed 0–100 scale, rate wording.
   const pct = data.value.unit === "%";
@@ -63,16 +64,21 @@ export function mountPyramid(root, data, opts = {}) {
       r.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; tl.redraw(); });
       bars[sex].push({ r, s });
     }
-    // Outline of the first year, for comparison.
-    const ghost = (sex, s) => {
-      const r = data.values[0][sex], pts = [];
-      for (let k = 0; k < B; k++) { const x = cx + s * (mid / 2 + len(r[k])); pts.push(`${x.toFixed(1)},${(Y(k) + rowH).toFixed(1)}`, `${x.toFixed(1)},${Y(k).toFixed(1)}`); }
-      el("polyline", { points: pts.join(" "), class: "pyr-ghost", "pointer-events": "none" }, svg);
+    // Outline for comparison: the first year, or moment A when comparing (redrawn when A changes).
+    const ghosts = { M: el("polyline", { class: "pyr-ghost", "pointer-events": "none" }, svg), F: el("polyline", { class: "pyr-ghost", "pointer-events": "none" }, svg) };
+    const ghostLabel = el("text", { x: M.l + 2, y: M.t + B * rowH - 4, class: "guide-label" }, svg);
+    const setGhost = (i) => {
+      for (const [sex, s] of [["M", -1], ["F", 1]]) {
+        const r = data.values[i][sex], pts = [];
+        for (let k = 0; k < B; k++) { const x = cx + s * (mid / 2 + len(r[k])); pts.push(`${x.toFixed(1)},${(Y(k) + rowH).toFixed(1)}`, `${x.toFixed(1)},${Y(k).toFixed(1)}`); }
+        ghosts[sex].setAttribute("points", pts.join(" "));
+        // Re-run the fade-in when the outline moves to a new moment.
+        ghosts[sex].classList.remove("cmp-ghost"); void ghosts[sex].getBBox?.(); ghosts[sex].classList.toggle("cmp-ghost", cmpA() >= 0);
+      }
     };
-    ghost("M", -1); ghost("F", 1);
-    el("text", { x: M.l + 2, y: M.t + B * rowH - 4, class: "guide-label" }, svg).textContent = `Outline: ${data.periods[0]}`;
-    return { cx, mid, len, bars, bg };
+    return { cx, mid, len, bars, bg, setGhost, ghostLabel, ghostAt: -1 };
   }
+  const cmpA = () => tl.compare?.a ?? -1;
   function at(f) {
     const i = Math.floor(f), j = Math.min(i + 1, data.periods.length - 1), t = f - i;
     return { M: data.values[i].M.map((v, k) => lerp(v, data.values[j].M[k], t)), F: data.values[i].F.map((v, k) => lerp(v, data.values[j].F[k], t)) };
@@ -80,8 +86,13 @@ export function mountPyramid(root, data, opts = {}) {
   tl.onDraw((f) => {
     if (!W || !parts) parts = build();
     const { cx, mid, len, bars, bg } = parts;
-    const row = at(f), i = Math.round(f);
+    const row = at(f), i = Math.round(f), A = cmpA(), gi = A >= 0 ? A : 0;
     bg.textContent = data.periods[i];
+    if (parts.ghostAt !== gi || parts.ghostOn !== A >= 0) {
+      parts.ghostAt = gi; parts.ghostOn = A >= 0; parts.setGhost(gi);
+      parts.ghostLabel.textContent = A >= 0 ? `Outline: moment A, ${data.periods[A]}` : `Outline: ${data.periods[0]}`;
+    }
+    if (tl.compare) tl.compare.setDelta(A >= 0 ? compareLine(A, i) : "");
     for (const sex of ["M", "F"]) bars[sex].forEach(({ r, s }, k) => {
       const w = len(row[sex][k]);
       r.setAttribute("x", (s < 0 ? cx - mid / 2 - w : cx + mid / 2).toFixed(1));
@@ -99,7 +110,7 @@ export function mountPyramid(root, data, opts = {}) {
     }
     if (hover) {
       const v = data.values[i][hover.sex][hover.k];
-      tip.innerHTML = `<strong>${hover.sex === "M" ? "Men" : "Women"} aged ${esc(data.bands[hover.k])}</strong> · ${esc(data.periods[i])}<div><b>${fmtV(v)}</b>${pct ? "" : " residents"}</div><div>${data.periods[0]}: ${fmtV(data.values[0][hover.sex][hover.k])}</div>`;
+      tip.innerHTML = `<strong>${hover.sex === "M" ? "Men" : "Women"} aged ${esc(data.bands[hover.k])}</strong> · ${esc(data.periods[i])}<div><b>${fmtV(v)}</b>${pct ? "" : " residents"}</div><div>${data.periods[gi]}: ${fmtV(data.values[gi][hover.sex][hover.k])}</div>`;
       tip.style.display = "block";
       const bb = bars[hover.sex][hover.k].r.getBoundingClientRect(), rb = root.getBoundingClientRect();
       tip.style.left = `${Math.min(rb.width - tip.offsetWidth - 4, Math.max(4, bb.left - rb.left + bb.width / 2 - tip.offsetWidth / 2))}px`;
@@ -110,6 +121,19 @@ export function mountPyramid(root, data, opts = {}) {
       table.querySelector(".pyr-table").innerHTML = `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(data.value.label)} by age band, ${esc(data.periods[i])}"><table><thead><tr><th scope="col">Age</th><th scope="col">Men</th><th scope="col">Women</th></tr></thead><tbody>${data.bands.map((b, k) => `<tr><th scope="row">${esc(b)}</th><td>${fmtV(data.values[i].M[k])}</td><td>${fmtV(data.values[i].F[k])}</td></tr>`).reverse().join("")}</tbody></table></div>`;
     }
   });
+  /** One line from A to B: headline measures for counts; the band that moved most for rates. */
+  function compareLine(A, i) {
+    const lab = `<b>${esc(data.periods[A])} → ${esc(data.periods[i])}</b>`;
+    if (A === i) return `${lab}: move the timeline to compare with moment A.`;
+    if (pct) {
+      let best = null;
+      for (const sex of ["M", "F"]) data.values[i][sex].forEach((v, k) => { const d = v - data.values[A][sex][k]; if (!best || Math.abs(d) > Math.abs(best.d)) best = { sex, k, d }; });
+      return `${lab}: biggest change, ${best.sex === "M" ? "men" : "women"} aged ${esc(data.bands[best.k])}: ${esc(deltaText(data.values[A][best.sex][best.k], data.values[i][best.sex][best.k], "%", fmtV))}`;
+    }
+    const a = yearSummary(data.values[A]), b = yearSummary(data.values[i]);
+    const years = a.median != null && b.median != null ? `median age ${a.median.toFixed(1)} → ${b.median.toFixed(1)} (${b.median >= a.median ? "+" : "−"}${Math.abs(b.median - a.median).toFixed(1)} years)` : "";
+    return `${lab}: ${[years, `aged 65+ ${esc(deltaText(a.over65, b.over65, "%", (v) => `${v.toFixed(1)}%`))}`, `residents ${esc(deltaText(a.total, b.total, "", (v) => formatNumber(Math.round(v))))}`].filter(Boolean).join(" · ")}`;
+  }
   const ro = new ResizeObserver(() => { if (Math.round(tl.plot.clientWidth) !== W) { parts = null; W = 0; tl.redraw(); } });
   ro.observe(tl.plot);
   return {

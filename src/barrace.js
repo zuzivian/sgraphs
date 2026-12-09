@@ -7,6 +7,7 @@ import { niceTicks, formatNumber } from "./parse.js";
 import { recoveryAt } from "./storyutil.js";
 import { HIGHLIGHT_COLOURS } from "./bubble.js";
 import { scrollCue } from "./scrollcue.js";
+import { deltaText } from "./delta.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -38,6 +39,8 @@ export function mountBarRace(root, data, opts = {}) {
     },
   };
   let mode = opts.mode && views[opts.mode] ? opts.mode : Object.keys(views)[0], tl = null, W = 0, built = null, ro = null, tlMounted = false;
+  // Compare two moments: A is kept as a period label, so it survives switching views.
+  let cmpLabel = opts.compare?.at ?? null;
   const wrap = document.createElement("div");
   root.innerHTML = "";
   root.appendChild(wrap);
@@ -76,6 +79,7 @@ export function mountBarRace(root, data, opts = {}) {
     tl = mountTimeline(wrap, {
       labels, start, msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay !== false && !tlMounted,
       onPeriod: (i) => opts.onPeriod?.(i + V.from),
+      compare: opts.compare ? { at: cmpLabel == null ? -1 : labels.indexOf(cmpLabel), onChange: (a) => { cmpLabel = a >= 0 ? labels[a] : null; opts.compare.onChange?.(cmpLabel); } } : null,
       describe: `${opts.describe || "Bar race"} (${V.label} view)`,
       extraControls: `<span class="seg" role="radiogroup" aria-label="Measure">${Object.entries(views).map(([k, v]) => `<label><input type="radio" name="race-mode-${opts.id || "r"}" value="${k}"${k === mode ? " checked" : ""}><span>${esc(v.label)}</span></label>`).join("")}</span>`,
     });
@@ -115,6 +119,8 @@ export function mountBarRace(root, data, opts = {}) {
     for (const e of V.entities) {
       const gg = el("g", { class: "race-row", "data-id": e.id, visibility: "hidden", ...(e.group ? { "data-group": e.group } : {}) }, layer);
       const r = el("rect", { x: M.l, height: rowH - 8, rx: 3, class: "race-bar", style: `--c:${colourOf(e.group)}` }, gg);
+      // Moment A: a dashed outline at the bar's length then.
+      const ghost = el("rect", { x: M.l, y: M.t + 4, height: rowH - 8, rx: 3, class: "race-ghost", visibility: "hidden", "pointer-events": "none" }, gg);
       const name = el("text", { x: M.l - 8, "text-anchor": "end", dy: "0.32em", class: "race-name" }, gg); // Long names are shortened to fit the label column; the full name is in the title and table.
       const maxCh = Math.floor((M.l - 12) / 6.9), lab = e.short && (narrow || e.label.length > maxCh) ? e.short : e.label;
       name.textContent = lab.length > maxCh ? `${lab.slice(0, maxCh - 1).trimEnd()}…` : lab;
@@ -124,7 +130,7 @@ export function mountBarRace(root, data, opts = {}) {
       gg.addEventListener("pointerenter", () => { hover = e; tl.redraw(); });
       gg.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; tl.redraw(); });
       if (opts.onPin) gg.addEventListener("click", () => setPins(pins.includes(e.id) ? pins.filter((x) => x !== e.id) : [...pins, e.id]));
-      bars.set(e.id, { gg, r, name, val, over, e, y: null });
+      bars.set(e.id, { gg, r, name, val, over, ghost, e, y: null });
     }
     return { V, n, rowH, M, X, x1, bars, bg, total, ranks: new Map() };
   }
@@ -144,7 +150,8 @@ export function mountBarRace(root, data, opts = {}) {
       const b = data.total.base2019?.[monthOf(data.periods[Math.round(f)])];
       total.textContent = `${W < 420 ? "All" : "All visitors"}: ${formatNumber(ti, "compact")}${b ? ` · ${Math.round((ti / b) * 100)}% of ${data.periods[Math.round(f)].slice(0, 3)} 2019` : ""}`;
     } else total.textContent = "";
-    for (const { gg, r, name, val, over, e } of bars.values()) {
+    const A = tl.compare?.a ?? -1, Ai = A >= 0 ? A + V.from : -1;
+    for (const { gg, r, name, val, over, ghost, e } of bars.values()) {
       const a = pi.get(e.id), b = pj.get(e.id);
       if (a == null && b == null) { gg.setAttribute("visibility", "hidden"); continue; }
       const va = V.valueOf(e, i), vb = V.valueOf(e, j);
@@ -166,9 +173,36 @@ export function mountBarRace(root, data, opts = {}) {
       name.setAttribute("y", M.t + rowH / 2);
       val.setAttribute("x", (Math.max(z, xe) + 6).toFixed(1)); val.setAttribute("y", M.t + rowH / 2); val.textContent = V.fmt(v);
       over.textContent = v > x1 ? "›" : ""; over.setAttribute("x", (xe - 4).toFixed(1)); over.setAttribute("y", M.t + rowH / 2);
+      const vA = Ai >= 0 ? V.valueOf(e, Ai) : null;
+      if (vA == null) ghost.setAttribute("visibility", "hidden");
+      else {
+        const xa = X(vA);
+        ghost.setAttribute("visibility", "visible");
+        ghost.setAttribute("x", Math.min(z, xa).toFixed(1)); ghost.setAttribute("width", Math.max(1.5, Math.abs(xa - z)).toFixed(1));
+        if (!ghost.classList.contains("cmp-ghost")) ghost.classList.add("cmp-ghost");
+      }
+      // The value label clears the longer of the bar and its outline.
+      if (vA != null) val.setAttribute("x", (Math.max(z, xe, X(vA)) + 6).toFixed(1));
     }
     if (hover) showTip(hover, Math.round(f));
     renderTable(Math.round(f));
+    if (tl.compare) tl.compare.setDelta(Ai >= 0 ? compareLine(V, Ai, Math.round(f)) : "");
+  }
+  /** A → B for the pinned bars, or for the top bar now when none is pinned. */
+  let cmpKey = "", cmpHtml = "";
+  function compareLine(V, a, i) {
+    const key = `${mode}|${a}|${i}|${pins.join(",")}`;
+    if (key === cmpKey) return cmpHtml;
+    cmpKey = key;
+    return (cmpHtml = compareHtml(V, a, i));
+  }
+  function compareHtml(V, a, i) {
+    const head = `<b>${esc(data.periods[a])} → ${esc(data.periods[i])}</b>`;
+    if (a === i) return `${head}: move the timeline to compare with moment A.`;
+    const byId = new Map(V.entities.map((x) => [x.id, x]));
+    const list = pins.length ? pins.map((id) => byId.get(id)).filter(Boolean) : rankAt(V.entities, V.valueOf, i, 1).map((r) => r.e);
+    const parts = list.map((e) => { const t = deltaText(V.valueOf(e, a), V.valueOf(e, i), V.unit ?? (V.pct || V.ref ? "%" : ""), V.fmt); return `${esc(e.label)} ${t ? esc(t) : "has no figure for one of them"}`; });
+    return `${head}: ${parts.join(" · ")}${pins.length ? "" : ` <span class="cmp-hint">(top now; tap bars to compare others)</span>`}`;
   }
   function showTip(e, i) {
     const b = built.bars.get(e.id);

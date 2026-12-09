@@ -7,6 +7,7 @@
 import { sweepMs } from "./motiontokens.js";
 import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
+import { deltaText } from "./delta.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -38,7 +39,7 @@ export function mountLines(root, data, opts = {}) {
   const readout = document.createElement("p"); readout.className = "pyramid-readout"; root.appendChild(readout);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this period</summary><div class="lines-table"></div>`; root.appendChild(table);
   const N = data.periods.length;
-  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod ?? sweepMs(N), sweep: true, autoplay: opts.autoplay, onPeriod: opts.onPeriod, describe: opts.describe || "Animated line chart" });
+  const tl = mountTimeline(wrap, { labels: data.periods, msPerPeriod: opts.msPerPeriod ?? sweepMs(N), sweep: true, autoplay: opts.autoplay, onPeriod: opts.onPeriod, describe: opts.describe || "Animated line chart", compare: opts.compare });
   let W = 0, parts = null, tableAt = -1;
   function build() {
     W = Math.round(tl.plot.clientWidth) || 600;
@@ -72,17 +73,34 @@ export function mountLines(root, data, opts = {}) {
         const path = el("path", { class: "line", style: `stroke:var(--series-${(j % 8) + 1})`, fill: "none" }, g);
         const dot = el("circle", { r: 3.5, class: "line-dot", style: `fill:var(--series-${(j % 8) + 1})` }, g);
         const lab = el("text", { class: "line-label", dy: "0.32em" }, g);
-        return { s, path, dot, lab };
+        // Moment A: a ring on the line where it was then.
+        const ring = el("circle", { r: 4.5, class: "cmp-ring", style: `stroke:var(--series-${(j % 8) + 1})`, visibility: "hidden" }, g);
+        return { s, path, dot, lab, ring };
       });
-      return { pn, Y, lines };
+      // Moment A: a dashed vertical marker, labelled.
+      const marker = el("g", { class: "cmp-marker", visibility: "hidden" }, g);
+      const mline = el("line", { y1: M.t, y2: ph - M.b }, marker);
+      const mtext = el("text", { y: M.t - 4, "text-anchor": "middle", class: "cmp-marker-label" }, marker);
+      mtext.textContent = "A";
+      return { pn, Y, lines, marker, mline, mtext };
     });
     return { panels, X, narrow };
   }
   tl.onDraw((f) => {
     if (!W || !parts) parts = build();
     const { panels, X, narrow: narrowNow } = parts;
-    const i = Math.round(f);
-    for (const { pn, Y, lines } of panels) {
+    const i = Math.round(f), A = tl.compare?.a ?? -1;
+    for (const { pn, Y, lines, marker, mline, mtext } of panels) {
+      if (A >= 0) {
+        const xa = X(A).toFixed(1);
+        marker.setAttribute("visibility", "visible"); mline.setAttribute("x1", xa); mline.setAttribute("x2", xa); mtext.setAttribute("x", xa);
+        if (!marker.classList.contains("cmp-ghost")) marker.classList.add("cmp-ghost");
+      } else { marker.setAttribute("visibility", "hidden"); marker.classList.remove("cmp-ghost"); }
+      for (const L of lines) {
+        const v = A >= 0 ? L.s.values[A] : null;
+        if (v == null) { L.ring.setAttribute("visibility", "hidden"); continue; }
+        L.ring.setAttribute("visibility", "visible"); L.ring.setAttribute("cx", X(A).toFixed(1)); L.ring.setAttribute("cy", Y(v).toFixed(1));
+      }
       // Leading points: place labels top to bottom without overlap (12px apart).
       const lead = [];
       for (const L of lines) {
@@ -106,6 +124,8 @@ export function mountLines(root, data, opts = {}) {
         p.L.lab.textContent = narrowNow && full.length > 15 ? p.L.s.label : full;
       }
     }
+    if (tl.compare) tl.compare.setDelta(A < 0 ? "" : A === i ? `<b>${esc(data.periods[A])}</b>: move the timeline to compare with moment A.`
+      : `<b>${esc(data.periods[A])} → ${esc(data.periods[i])}</b>: ` + data.panels.flatMap((pn) => pn.series.map((s) => { const t = deltaText(s.values[A], s.values[i], pn.unit, (v) => fmt(v, pn)); return t ? `${esc(s.label)} ${esc(t)}` : null; })).filter(Boolean).join(" · "));
     readout.innerHTML = `<b>${esc(data.periods[i])}</b>: ` + data.panels.map((pn) => pn.series.map((s) => `${esc(s.label)} <b>${s.values[i] == null ? "–" : esc(fmt(s.values[i], pn))}</b>`).join(" · ")).join(" · ");
     if (i !== tableAt) {
       tableAt = i;
