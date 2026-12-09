@@ -15,6 +15,7 @@ import { card, loadSparks } from "./explore.js";
 import { topicLabel } from "./discover.js";
 import { shareUrl, moreStories } from "./share.js";
 import { renderPoke, pokeOrder } from "./poke.js";
+import { syncCompareParam } from "./compare.js";
 import { renderThread, markCards, markExplored } from "./explored.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -262,7 +263,13 @@ export async function renderStory(view, slug, { signal } = {}) {
     const qs = encodeHighlight(params(), st).toString();
     history.replaceState(null, "", `#/story/${slug}${qs ? `?${qs}` : ""}`);
   };
-  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState, ...(startAt >= 0 ? { autoplay: false } : {}) });
+  // ?a=<period>: compare with that moment (Compare two moments; not on calendar heatmaps).
+  const aLabel = params().get("a"), aIdx = aLabel == null ? -1 : d.periods.indexOf(aLabel);
+  const compare = d.kind === "heatmap" ? null : {
+    at: d.kind === "barrace" ? (aIdx >= 0 ? aLabel : null) : aIdx,
+    onChange: (x) => syncCompareParam(typeof x === "number" ? (x >= 0 ? d.periods[x] : null) : x),
+  };
+  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState, compare, ...(d.kind === "barrace" ? { onPin: () => {} } : {}), ...(startAt >= 0 || aIdx >= 0 ? { autoplay: false } : {}) });
   if (startAt >= 0) {
     chart.setPeriod(startAt);
     const sp = spotlightFor(s, d), box = $("#story-spot");

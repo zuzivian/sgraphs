@@ -7,6 +7,8 @@ import { reducedMotion, onMotionChange } from "./motion.js";
 import { periodMs, playhead, approach, MOTION } from "./motiontokens.js";
 import { niceTicks, formatNumber } from "./parse.js";
 import { scrollCue } from "./scrollcue.js";
+import { mountCompare } from "./compare.js";
+import { deltaText } from "./delta.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => {
@@ -143,6 +145,15 @@ export function mountBubble(root, data, opts = {}) {
   const out = root.querySelector(".period-out"), tip = root.querySelector(".tooltip"), live = root.querySelector("[data-live]");
   const pick = root.querySelector(".hl-pick input"), chips = root.querySelector(".hl-chips"), legend = root.querySelector(".group-legend");
   scrollCue(legend);
+  // Compare two moments (opts.compare = { at, onChange(a) }): ghosts of every bubble at A, a link
+  // from A to now for the highlighted ones, and the change in a line under the controls.
+  const compare = opts.compare ? mountCompare(root.querySelector(".bubble-controls"), {
+    labels: data.periods, at: opts.compare.at ?? -1,
+    current: () => Math.round(target ?? f),
+    onChange: (a) => { opts.compare.onChange?.(a); drawGhosts(); draw(); },
+    swap: (to) => scrubTo(to),
+    announce: (t) => { live.textContent = t; },
+  }) : null;
   pick.addEventListener("change", () => {
     const e = data.entities.find((x) => x.label.toLowerCase() === pick.value.trim().toLowerCase());
     if (e && !hl.includes(e.id)) toggleHl(e.id);
@@ -168,7 +179,7 @@ export function mountBubble(root, data, opts = {}) {
   const ext = (i) => [Math.min(...all.map((v) => v[i])), Math.max(...all.map((v) => v[i]))];
   const [x0, x1] = ext(0), [y0, y1] = ext(1);
 
-  let W = 0, H = 0, svg, X, Y, M, circles = new Map(), trail, trailDots, bgLabel, rMax = 26, orderAt = -1, guideBoxes = [];
+  let W = 0, H = 0, svg, X, Y, M, circles = new Map(), trail, trailDots, bgLabel, rMax = 26, orderAt = -1, guideBoxes = [], ghostLayer = null, linkLayer = null;
   let labelLayer, labels = new Map(), narrowLabels = false, plotBounds = null, frameNo = 0, lastPlace = null;
   function axis(kind, lo, hi, len, start, invert) {
     if (scale[kind] === "log") {
@@ -220,6 +231,8 @@ export function mountBubble(root, data, opts = {}) {
         guideBoxes.push({ x0: left ? tx : tx - w, x1: left ? tx + w : tx, y0: ty - 10, y1: ty + 3 });
       }
     }
+    ghostLayer = el("g", { class: "cmp-ghosts", "aria-hidden": "true" }, svg);
+    linkLayer = el("g", { class: "cmp-links", "aria-hidden": "true" }, svg);
     trail = el("g", { class: "trails" }, svg);
     trailDots = el("g", { class: "trail-dots" }, svg);
     circles = new Map();
@@ -249,6 +262,7 @@ export function mountBubble(root, data, opts = {}) {
       circles.set(e.id, { c, e });
     }
     labelLayer = el("g", { class: "bubble-labels", "aria-hidden": "true" }, svg);
+    drawGhosts();
     labels = new Map(data.entities.map((e) => [e.id, el("text", { class: "bubble-label", dy: "0.32em" }, labelLayer)]));
     labels.forEach((t, id) => { t.textContent = byId.get(id).label; });
     narrowLabels = narrow;
@@ -264,6 +278,29 @@ export function mountBubble(root, data, opts = {}) {
     const b = c.getBoundingClientRect(), rb = root.getBoundingClientRect();
     tip.style.left = `${Math.min(rb.width - tip.offsetWidth - 4, Math.max(4, b.left - rb.left + 14))}px`;
     tip.style.top = `${Math.max(4, b.top - rb.top - tip.offsetHeight - 6)}px`;
+  }
+  /** Moment A: an outline of every bubble where it was then (redrawn when A or the scales change). */
+  function drawGhosts() {
+    if (!ghostLayer) return;
+    ghostLayer.innerHTML = "";
+    const A = compare?.a ?? -1;
+    if (A < 0) return;
+    for (const e of data.entities) {
+      const v = e.values[A];
+      if (!v) continue;
+      const r = sized ? radiusFor(v[2], data.size.max, rMax) ?? 4 : 6;
+      el("circle", { cx: X(v[0]).toFixed(1), cy: Y(v[1]).toFixed(1), r: r.toFixed(1), class: "bubble-ghost cmp-ghost", "data-id": e.id }, ghostLayer);
+    }
+  }
+  function compareLine(A, i) {
+    const head = `<b>${esc(data.periods[A])} → ${esc(data.periods[i])}</b>`;
+    if (A === i) return `${head}: move the timeline to compare with moment A.`;
+    if (!hl.length) return `${head}: outlines show where each ${esc((opts.entityLabel || "item").toLowerCase())} was at moment A. Tap one to see its change.`;
+    return `${head}: ` + hl.map((id) => {
+      const e = byId.get(id), a = e.values[A], b = e.values[i];
+      if (!a || !b) return `${esc(e.label)} has no figure for one of them`;
+      return `${esc(e.label)}: ${esc(data.x.label.toLowerCase())} ${esc(deltaText(a[0], b[0], data.x.unit, (v) => money(v, data.x.unit)))}; ${esc(data.y.label.toLowerCase())} ${esc(deltaText(a[1], b[1], data.y.unit, (v) => money(v, data.y.unit)))}`;
+    }).join(" · ");
   }
   function draw() {
     const i = Math.round(f);
@@ -339,6 +376,18 @@ export function mountBubble(root, data, opts = {}) {
       el("polyline", { points: pts.join(" "), class: "trail", fill: "none", "data-id": t.id, style: `stroke:${colour}` }, trail);
     }
     const shown = target != null ? Math.round(target) : i; // while chasing, the slider shows where it's going
+    // Moment A: link each highlighted bubble from where it was then to where it is now.
+    const A = compare?.a ?? -1;
+    if (linkLayer) {
+      linkLayer.innerHTML = "";
+      if (A >= 0) for (const [k, id] of hl.entries()) {
+        const a = byId.get(id).values[A], p = pos.get(id);
+        if (!a || !p) continue;
+        el("line", { x1: X(a[0]).toFixed(1), y1: Y(a[1]).toFixed(1), x2: p.x.toFixed(1), y2: p.y.toFixed(1), class: "cmp-link", style: `stroke:${HIGHLIGHT_COLOURS[k]}` }, linkLayer);
+      }
+      ghostLayer?.querySelectorAll(".bubble-ghost").forEach((g) => g.classList.toggle("on", hl.includes(g.dataset.id)));
+    }
+    compare?.setDelta(A >= 0 ? compareLine(A, i) : "");
     range.value = String(shown);
     range.setAttribute("aria-valuetext", data.periods[shown]);
     out.textContent = data.periods[i];
@@ -438,7 +487,8 @@ export function mountBubble(root, data, opts = {}) {
   // "Reduce motion" stops a playing chart where it is.
   const offMotion = onMotionChange((off) => { clearTimeout(autoT); if (off && playing) pause(); });
   return {
-    destroy() { pause(); stopChase(); ro.disconnect(); offMotion(); clearTimeout(autoT); },
+    destroy() { pause(); stopChase(); ro.disconnect(); offMotion(); clearTimeout(autoT); compare?.destroy(); },
+    get compare() { return compare; },
     setPeriod, play, pause, scrubTo, setHighlight,
     get highlight() { return { hl: hl.slice(), groups: [...groupsOn] }; },
     get playing() { return playing; },

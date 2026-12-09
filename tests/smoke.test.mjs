@@ -1937,3 +1937,114 @@ test("phones: swipe rows fade at the edge where more is hidden; bubble names nev
     await ctx.close();
   }
 });
+// ---- Compare two moments ----
+test("compare (bubbles): pin A, move to B; ghosts at A, links and computed A → B for highlighted towns; Swap eases; clearing removes all; ?a= keeps it", async () => {
+  const { p, ctx, errors, api } = await storyPage({ only: ["hdb-towns"] });
+  const d = JSON.parse(STORY["hdb-towns"]);
+  const { deltaText } = await import("../src/delta.js");
+  await p.goto(BASE + "#/story/hdb-towns?at=2011%20Q2&hl=punggol");
+  await p.locator("#story-chart circle.bubble").first().waitFor({ timeout: 15000 });
+  const api0 = api();
+  await p.locator("#story-chart .cmp-set").click();
+  assert.match(p.url(), /[?&]a=2011\+Q2/, "A goes in the URL");
+  await p.locator("#story-chart .cmp-a").waitFor();
+  assert.match(await p.locator("#story-chart .cmp-a").textContent(), /2011 Q2/);
+  const at = d.periods.indexOf("2011 Q2");
+  assert.equal(await p.locator("#story-chart .bubble-ghost").count(), d.entities.filter((e) => e.values[at]).length, "one outline per town with a figure at A");
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), /move the timeline to compare/);
+  // Move to B (the slider eases there).
+  const b = d.periods.length - 1;
+  await p.locator("#story-chart input[type=range]").evaluate((r, v) => { r.value = String(v); r.dispatchEvent(new Event("input", { bubbles: true })); }, b);
+  await p.waitForFunction((l) => document.querySelector("#story-chart .period-out").textContent === l, d.periods[b]);
+  const pg = d.entities.find((e) => e.id === "PUNGGOL"), money = (v) => `S$${v.toLocaleString("en-US")}`;
+  const want = deltaText(pg.values[at][0], pg.values[b][0], "S$", money);
+  await p.waitForFunction((w) => document.querySelector("#story-chart .cmp-delta").textContent.includes(w), want);
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), new RegExp(`2011 Q2 → ${d.periods[b]}`));
+  assert.equal(await p.locator("#story-chart .cmp-link").count(), 1, "a link from A to now for the highlighted town");
+  assert.equal(await p.locator("#story-chart .bubble-ghost.on").count(), 1);
+  // The A tick sits on the slider at A's place.
+  const tick = await p.evaluate(() => { const m = document.querySelector("#story-chart .cmp-mark"), s = document.querySelector("#story-chart input[type=range]"); const a = m.getBoundingClientRect(), r = s.getBoundingClientRect(); return (a.left + a.width / 2 - r.left) / r.width; });
+  assert.ok(Math.abs(tick - at / (d.periods.length - 1)) < 0.04, `A tick at ${tick.toFixed(3)}`);
+  // Swap: the chart eases back to A, and the old B becomes A.
+  await p.evaluate(() => { window.__seen = []; const out = document.querySelector("#story-chart .period-out"); new MutationObserver(() => window.__seen.push(out.textContent)).observe(out, { childList: true, characterData: true, subtree: true }); });
+  await p.locator("#story-chart .cmp-swap").click();
+  await p.waitForFunction(() => document.querySelector("#story-chart .period-out").textContent === "2011 Q2");
+  assert.ok((await p.evaluate(() => new Set(window.__seen).size)) >= 5, "eased through the periods between");
+  assert.match(await p.locator("#story-chart .cmp-a").textContent(), new RegExp(d.periods[b]));
+  assert.match(p.url(), new RegExp(`a=${d.periods[b].replace(" ", "\\+")}`));
+  // Reload keeps the comparison.
+  await p.goto("about:blank");
+  await p.goto(BASE + `#/story/hdb-towns?at=2011%20Q2&a=${encodeURIComponent(d.periods[b])}`);
+  await p.locator("#story-chart .bubble-ghost").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), new RegExp(`${d.periods[b]} → 2011 Q2`));
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), /Tap one to see its change/);
+  // Clear.
+  await p.locator("#story-chart .cmp-a").click();
+  assert.equal(await p.locator("#story-chart .bubble-ghost").count(), 0);
+  assert.equal(await p.locator("#story-chart .cmp-delta").isHidden(), true);
+  assert.doesNotMatch(p.url(), /[?&]a=/);
+  assert.equal(await p.locator("#story-chart .cmp-set").count(), 1);
+  assert.equal(api(), api0, "no API calls");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("compare (bar race, pyramid, lines): outlines at A, computed A → B; reduced motion Swap jumps; heatmaps have no Compare", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["visitors-recovery", "ageing", "coe", "climate"] });
+  const v = JSON.parse(STORY["visitors-recovery"]);
+  const { deltaText } = await import("../src/delta.js");
+  const { formatNumber } = await import("../src/parse.js");
+  await p.goto(BASE + "#/story/visitors-recovery?at=Apr%202023&a=Apr%202020");
+  await p.locator("#story-chart .race-row").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.ok(await p.locator("#story-chart .race-ghost[visibility=visible]").count() >= 10, "dashed outlines at A on the visible bars");
+  await p.locator("#story-chart .race-row").filter({ hasText: "Malaysia" }).first().dispatchEvent("click");
+  const my = v.entities.find((e) => e.label === "Malaysia"), ia = v.periods.indexOf("Apr 2020"), ib = v.periods.indexOf("Apr 2023");
+  const want = `Malaysia ${deltaText(my.values[ia], my.values[ib], "", (x) => formatNumber(Math.round(x), "compact"))}`;
+  await p.waitForFunction((w) => document.querySelector("#story-chart .cmp-delta").textContent.includes(w), want);
+  await p.locator("#story-chart .cmp-swap").click();
+  assert.equal(await p.locator("#story-chart .period-out").textContent(), "Apr 2020", "reduced motion: Swap jumps");
+  // Pyramid: the outline is moment A, and the line gives the headline measures.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/ageing?at=2025&a=2005");
+  await p.locator("#story-chart .pyr-ghost").first().waitFor({ state: "attached", timeout: 15000 });
+  assert.equal(await p.locator("#story-chart .pyramid-svg .guide-label").textContent(), "Outline: moment A, 2005");
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), /^2005 → 2025: median age [\d.]+ → [\d.]+ \(\+[\d.]+ years\) · aged 65\+ [\d.]+% → [\d.]+% \(\+[\d.]+ points\) · residents [\d,]+ → [\d,]+ \([+−]\d+%\)$/);
+  await p.locator("#story-chart .cmp-a").click();
+  assert.equal(await p.locator("#story-chart .pyramid-svg .guide-label").textContent(), "Outline: 1990", "back to the first year");
+  // Lines: a marker and a ring per series at A.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/coe?at=Jan%202024&a=Jan%202014");
+  await p.locator("#story-chart .cmp-marker[visibility=visible]").first().waitFor({ state: "attached", timeout: 15000 });
+  const c = JSON.parse(STORY.coe);
+  assert.equal(await p.locator("#story-chart .cmp-ring[visibility=visible]").count(), c.panels.reduce((n, pn) => n + pn.series.filter((s) => s.values[c.periods.indexOf("Jan 2014")] != null).length, 0));
+  assert.match(await p.locator("#story-chart .cmp-delta").textContent(), /^Jan 2014 → Jan 2024: Cat A S\$[\d,]+ → S\$[\d,]+ \(/);
+  // Heatmap: no Compare.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/climate");
+  await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#story-chart .cmp-set").count(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("compare on phones (360/390/430): controls are 44×44, nothing overflows, the readout fits", async () => {
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    for (const hash of ["#/story/hdb-towns?at=2026%20Q2&a=2011%20Q2&hl=punggol,bishan", "#/story/visitors-recovery?at=Apr%202023&a=Apr%202020", "#/story/ageing?at=2025&a=2005"]) {
+      await p.goto("about:blank");
+      await p.goto(BASE + hash);
+      await p.locator("#story-chart .cmp-a").waitFor({ timeout: 15000 });
+      const m = await p.evaluate(() => ({
+        over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        small: [...document.querySelectorAll("#story-chart .cmp-ctl button")].map((b) => b.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length,
+        fits: document.querySelector("#story-chart .cmp-delta").getBoundingClientRect().right <= document.documentElement.clientWidth + 1,
+      }));
+      assert.equal(m.over, 0, `${w} ${hash}: no sideways scroll`);
+      assert.equal(m.small, 0, `${w} ${hash}: compare buttons ≥44`);
+      assert.ok(m.fits, `${w} ${hash}: readout fits`);
+    }
+    await ctx.close();
+  }
+});

@@ -14,6 +14,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
  */
 import { reducedMotion, onMotionChange } from "./motion.js";
 import { periodMs, playhead, approach, MOTION } from "./motiontokens.js";
+import { mountCompare } from "./compare.js";
 
 export function mountTimeline(root, opts) {
   const labels = opts.labels, N = labels.length;
@@ -124,6 +125,14 @@ export function mountTimeline(root, opts) {
     live.textContent = `Paused at ${labels[Math.round(f)]}`;
   }
   btn.addEventListener("click", () => (playing ? pause() : play()));
+  // Compare two moments (opts.compare = { at, onChange(a) }): the chart reads tl.compare.a.
+  const compare = opts.compare ? mountCompare(root.querySelector(".story-controls"), {
+    labels, times, at: opts.compare.at ?? -1,
+    current: () => Math.round(target ?? f),
+    onChange: (a) => { opts.compare.onChange?.(a); render(); },
+    swap: (to) => scrubTo(to),
+    announce: (t) => { live.textContent = t; },
+  }) : null;
   // "Reduce motion" stops a playing chart where it is.
   const offMotion = onMotionChange((off) => { clearTimeout(autoTimer); if (off && playing) pause(); });
   range.addEventListener("input", () => { if (playing) pause(); scrubTo(times ? nearest(Number(range.value)) : Number(range.value)); });
@@ -135,7 +144,7 @@ export function mountTimeline(root, opts) {
     if (e.key === "Home" || e.key === "End") { e.preventDefault(); if (playing) pause(); scrubTo(e.key === "Home" ? 0 : N - 1); }
   });
   return {
-    plot, live, root, scrubTo,
+    plot, live, root, scrubTo, compare,
     onDraw(fn) { draw = fn; render(); if (opts.autoplay !== false && !reduce()) autoTimer = setTimeout(play, 600); },
     redraw: render,
     setPeriod, play, pause,
@@ -144,6 +153,6 @@ export function mountTimeline(root, opts) {
     gaps,
     get f() { return f; },
     get reducedMotion() { return reduce(); },
-    destroy() { pause(); stopChase(); clearTimeout(autoTimer); offMotion(); },
+    destroy() { pause(); stopChase(); clearTimeout(autoTimer); offMotion(); compare?.destroy(); },
   };
 }
