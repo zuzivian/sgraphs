@@ -771,7 +771,11 @@ header.site { view-transition-name: site-header; }
 .guess-bar-hint { color: var(--ink-2); font-size: 0.88rem; }
 .guess-toggle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 /* While guessing, everything that would give the answer away is hidden. */
-.story.guessing .story-narrative, .story.guessing .scrolly, .story.guessing .story-notes, .story.guessing #story-data { display: none; }
+/* Collapsed and invisible, but still laid out at full width: charts keep their real size while
+   hidden, so the reveal doesn't rebuild them (no long frame). JS adds inert as well. */
+.story.guessing .story-narrative, .story.guessing .scrolly, .story.guessing .story-notes, .story.guessing #story-data { max-height: 0; overflow: hidden; visibility: hidden; margin: 0; padding-block: 0; }
+/* SVG marks set visibility="visible" on themselves; a CSS rule beats the attribute. */
+.story.guessing :is(.story-narrative, .scrolly, .story-notes, #story-data) * { visibility: hidden !important; }
 .story.just-revealed .story-narrative, .story.just-revealed .scrolly { animation: cmp-in var(--dur-reveal, 700ms) var(--ease-inout) both; }
 .story-guess { margin: 0 0 18px; }
 .guess-card { padding: 16px 20px 14px; border-radius: calc(var(--radius) + 4px); background: linear-gradient(160deg, color-mix(in srgb, var(--mark) 40%, var(--surface)) 0%, var(--surface) 45%); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); box-shadow: var(--shadow); }

@@ -295,6 +295,8 @@ function guessFirst(slug, s, d, chart) {
   if (!series || !bar) return { destroy() {} };
   bar.hidden = false;
   let card = null;
+  // Hidden parts are inert too (not focusable, not read out), as display: none made them.
+  const hideStory = (on) => { for (const el of article.querySelectorAll(".story-narrative, .scrolly, .story-notes, #story-data")) el.inert = on; };
   const lastIdx = d.periods.indexOf(series.periods.at(-1));
   const set = (on) => {
     btn.setAttribute("aria-pressed", String(on));
@@ -302,6 +304,7 @@ function guessFirst(slug, s, d, chart) {
     card?.destroy(); card = null;
     box.hidden = !on;
     article.classList.toggle("guessing", on);
+    hideStory(on);
     if (!on) return;
     chart.pause?.();
     card = mountGuess(box, series, {
@@ -309,9 +312,11 @@ function guessFirst(slug, s, d, chart) {
         if (revealed) markGuessed(slug);
         renderThread($("#thread-story"), slug);
         article.classList.remove("guessing");
+        hideStory(false);
         article.classList.add("just-revealed");
         // The story comes back at the period that was guessed.
-        if (lastIdx >= 0) chart.setPeriod(lastIdx);
+        // Next frame: the story appearing and the chart redrawing land on separate frames.
+        if (lastIdx >= 0) requestAnimationFrame(() => chart.setPeriod(lastIdx));
       },
     });
   };
