@@ -16,6 +16,7 @@ import { topicLabel } from "./discover.js";
 import { shareUrl, moreStories } from "./share.js";
 import { renderPoke, pokeOrder } from "./poke.js";
 import { syncCompareParam } from "./compare.js";
+import { guessSeries, mountGuess, markGuessed, guessMode, setGuessMode } from "./guess.js";
 import { renderThread, markCards, markExplored } from "./explored.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -201,6 +202,8 @@ export async function renderStory(view, slug, { signal } = {}) {
     <p class="thread" id="thread-story" hidden></p>
     <article class="story">
       <header class="ds-head"><p class="eyebrow">Story · ${esc(s.kicker)}</p><h1 id="story-title" tabindex="-1">${esc(s.title)}</h1>
+        <p class="guess-bar" id="guess-bar" hidden><button type="button" class="btn small guess-toggle" id="guess-toggle" aria-pressed="false">Guess first <span aria-hidden="true">?</span></button> <span class="guess-bar-hint">Hide the latest figure and guess it before you read on.</span></p>
+        <section class="story-guess" id="story-guess" aria-label="Guess first" hidden></section>
         <div class="story-narrative" id="story-narrative"></div></header>
       <div class="scrolly" id="story-scrolly">
         <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
@@ -278,7 +281,44 @@ export async function renderStory(view, slug, { signal } = {}) {
     $("#play-from-start").addEventListener("click", () => { chart.setPeriod(0, true); chart.play(); });
   }
   const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d, s);
-  return () => { walk.destroy(); chart.destroy(); };
+  const guess = guessFirst(slug, s, d, chart);
+  return () => { guess.destroy(); walk.destroy(); chart.destroy(); };
+}
+
+/**
+ * Guess first (optional; off by default, remembered on this device; ?guess=1 opens it): the story
+ * hides its narrative, chart and notes while the reader guesses the latest figure of its headline
+ * series, then comes back with the chart at that latest period.
+ */
+function guessFirst(slug, s, d, chart) {
+  const series = guessSeries(s, d), bar = $("#guess-bar"), box = $("#story-guess"), btn = $("#guess-toggle"), article = $(".story");
+  if (!series || !bar) return { destroy() {} };
+  bar.hidden = false;
+  let card = null;
+  const lastIdx = d.periods.indexOf(series.periods.at(-1));
+  const set = (on) => {
+    btn.setAttribute("aria-pressed", String(on));
+    btn.innerHTML = on ? `Guess first: on <span aria-hidden="true">×</span>` : `Guess first <span aria-hidden="true">?</span>`;
+    card?.destroy(); card = null;
+    box.hidden = !on;
+    article.classList.toggle("guessing", on);
+    if (!on) return;
+    chart.pause?.();
+    card = mountGuess(box, series, {
+      onDone: ({ revealed }) => {
+        if (revealed) markGuessed(slug);
+        renderThread($("#thread-story"), slug);
+        article.classList.remove("guessing");
+        article.classList.add("just-revealed");
+        // The story comes back at the period that was guessed.
+        if (lastIdx >= 0) chart.setPeriod(lastIdx);
+      },
+    });
+  };
+  btn.addEventListener("click", () => { const on = btn.getAttribute("aria-pressed") !== "true"; setGuessMode(on); set(on); if (on) box.querySelector(".guess-handle")?.focus(); });
+  const q = new URLSearchParams(location.hash.split("?")[1] || "");
+  if (q.get("guess") === "1" || guessMode()) set(true);
+  return { destroy() { card?.destroy(); } };
 }
 
 /**

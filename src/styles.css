@@ -765,3 +765,37 @@ header.site { view-transition-name: site-header; }
 @media (prefers-reduced-motion: reduce) { .cmp-ghost { animation: none; } }
 :root[data-motion="off"] .cmp-ghost { animation: none; }
 @media (pointer: coarse), (max-width: 559px) { .cmp-a-dot { width: 22px; height: 22px; } }
+
+/* ---------- Guess first (guess.js; optional, off by default) ---------- */
+.guess-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0 10px; }
+.guess-bar-hint { color: var(--ink-2); font-size: 0.88rem; }
+.guess-toggle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+/* While guessing, everything that would give the answer away is hidden. */
+.story.guessing .story-narrative, .story.guessing .scrolly, .story.guessing .story-notes, .story.guessing #story-data { display: none; }
+.story.just-revealed .story-narrative, .story.just-revealed .scrolly { animation: cmp-in var(--dur-reveal, 700ms) var(--ease-inout) both; }
+.story-guess { margin: 0 0 18px; }
+.guess-card { padding: 16px 20px 14px; border-radius: calc(var(--radius) + 4px); background: linear-gradient(160deg, color-mix(in srgb, var(--mark) 40%, var(--surface)) 0%, var(--surface) 45%); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); box-shadow: var(--shadow); }
+.guess-card .eyebrow { margin: 0 0 4px; color: var(--accent); }
+.guess-q { font-family: var(--serif); font-size: 1.35rem; line-height: 1.2; margin: 0 0 6px; }
+.guess-hint { margin: 0 0 8px; color: var(--ink-2); font-size: 0.92rem; }
+.guess-note { color: var(--ink-3); }
+.guess-svg { display: block; width: 100%; height: auto; touch-action: none; }
+.guess-band { fill: color-mix(in srgb, var(--accent) 7%, transparent); stroke: color-mix(in srgb, var(--accent) 35%, transparent); stroke-dasharray: 4 3; cursor: ns-resize; }
+.guess-line { fill: none; stroke: var(--series-1); stroke-width: 2.4; stroke-linejoin: round; }
+.guess-future { stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: 6 5; }
+.guess-marker { fill: var(--surface); stroke: var(--accent); stroke-width: 3; pointer-events: none; }
+.guess-handle { fill: transparent; cursor: ns-resize; outline: none; }
+.guess-handle:focus-visible { stroke: var(--focus); stroke-width: 3; }
+.guess-label { font: 700 12px var(--font); fill: var(--accent); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.guess-truth { stroke: var(--series-1); stroke-width: 2.4; }
+.guess-truth-dot { fill: var(--series-1); }
+.guess-truth-label { font: 700 12px var(--font); fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.guess-card.revealed .guess-band { cursor: default; }
+.guess-card.revealed .guess-handle { cursor: default; }
+.guess-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.guess-result { margin: 10px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--mark); font-size: 1rem; }
+.guess-kept { margin: 8px 0 0; color: var(--ink-3); font-size: 0.8rem; }
+.thread-guessed { color: var(--ink-2); }
+@media (max-width: 640px) { .guess-card { padding: 14px 14px 12px; } .guess-q { font-size: 1.15rem; } .guess-actions .btn { flex: 1 1 auto; justify-content: center; } }
+@media (prefers-reduced-motion: reduce) { .story.just-revealed .story-narrative, .story.just-revealed .scrolly { animation: none; } }
+:root[data-motion="off"] .story.just-revealed .story-narrative, :root[data-motion="off"] .story.just-revealed .scrolly { animation: none; }

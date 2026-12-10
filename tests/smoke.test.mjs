@@ -1659,6 +1659,8 @@ test("Reduce motion: stops thumbnails at their end state, is remembered, and res
   assert.equal(await thumbLabel(p, first), "Jun 2026");
   // Remembered on reload: still paused, cards drawn at their end state, nothing fading in.
   await p.reload();
+  // Thumbnails load as their cards near the viewport; don't rely on scroll restoration.
+  await p.locator('.story-card[data-slug="visitors-recovery"]').scrollIntoViewIfNeeded();
   await p.locator(`${first} svg`).waitFor({ timeout: 15000 });
   assert.equal(await p.getByRole("button", { name: "Reduce motion" }).getAttribute("aria-pressed"), "true");
   assert.equal(await thumbLabel(p, first), "Jun 2026");
@@ -1845,7 +1847,9 @@ test("motion: home thumbnails update their nodes in place every frame, and loops
   await p.locator(sel).scrollIntoViewIfNeeded();
   // The same rect element keeps changing (no rebuild).
   await p.evaluate((s) => { window.__r = document.querySelector(`${s} svg rect`); window.__w = []; }, sel);
-  for (let k = 0; k < 10; k++) { await p.evaluate(() => window.__w.push(window.__r.getAttribute("width"))); await p.waitForTimeout(60); }
+  // Sample for longer than the rest at the end of a loop (MOTION.thumbHoldMs), so a window that
+  // starts in the rest still sees the motion.
+  for (let k = 0; k < 45; k++) { await p.evaluate(() => window.__w.push(window.__r.getAttribute("width"))); await p.waitForTimeout(60); }
   assert.equal(await p.evaluate((s) => document.querySelector(`${s} svg rect`) === window.__r, sel), true, "same node");
   assert.ok(new Set(await p.evaluate(() => window.__w)).size >= 5, "it moved between samples");
   // At the end of a loop it rests, then fades (class "rewind") rather than jumping to the start.
@@ -2044,6 +2048,115 @@ test("compare on phones (360/390/430): controls are 44×44, nothing overflows, t
       assert.equal(m.over, 0, `${w} ${hash}: no sideways scroll`);
       assert.equal(m.small, 0, `${w} ${hash}: compare buttons ≥44`);
       assert.ok(m.fits, `${w} ${hash}: readout fits`);
+    }
+    await ctx.close();
+  }
+});
+// ---- Guess first ----
+test("guess first: off by default; on hides the story, keyboard guess, eased reveal with a computed result, story returns at that period; counted in the thread; remembered on this device", async () => {
+  const { p, ctx, errors, api } = await storyPage({ only: ["coe"] });
+  const { guessSeries, guessResult } = await import("../src/guess.js");
+  const { STORIES: SS } = await import("../src/stories.js");
+  const g = guessSeries(SS.find((s) => s.slug === "coe"), JSON.parse(STORY.coe));
+  await p.goto(BASE + "#/story/coe");
+  await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#guess-toggle").getAttribute("aria-pressed"), "false", "off by default");
+  assert.equal(await p.locator("#story-guess").isHidden(), true);
+  const api0 = api();
+  await p.locator("#guess-toggle").click();
+  assert.equal(await p.locator("#guess-toggle").getAttribute("aria-pressed"), "true");
+  for (const sel of ["#story-narrative", "#story-scrolly", ".story-notes"]) assert.equal(await p.locator(sel).isHidden(), true, `${sel} hidden while guessing`);
+  assert.match(await p.locator(".guess-q").textContent(), new RegExp(`where was it in ${g.periods.at(-1)}\\?`));
+  assert.equal(await p.locator(".guess-reveal").isDisabled(), true, "Reveal waits for a guess");
+  // Keyboard: the marker is a slider.
+  const h = p.locator(".guess-handle");
+  assert.equal(await h.getAttribute("role"), "slider");
+  const before = Number(await h.getAttribute("aria-valuenow"));
+  await h.focus();
+  for (let k = 0; k < 10; k++) await p.keyboard.press("ArrowUp");
+  const guess = Number(await h.getAttribute("aria-valuenow"));
+  assert.ok(guess > before, "arrow keys raise the guess");
+  assert.match(await h.getAttribute("aria-valuetext"), /^S\$[\d,]+$/);
+  assert.equal(await p.locator(".guess-reveal").isDisabled(), false);
+  // Reveal: the true segment draws in over several frames.
+  await p.evaluate(() => { window.__ys = []; const tick = () => { const t = document.querySelector(".guess-truth"); if (t && t.getAttribute("visibility") === "visible") window.__ys.push(+t.getAttribute("x2")); if (!document.querySelector(".guess-card.revealed")) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+  await p.locator(".guess-reveal").click();
+  await p.locator(".guess-result:not([hidden])").waitFor();
+  assert.ok((await p.evaluate(() => new Set(window.__ys).size)) >= 5, "eased in, not a jump");
+  const want = guessResult(guess, g.values.at(-1), g.unit);
+  assert.equal(await p.locator(".guess-result").textContent(), `It was ${want.text.match(/^It was ([^.]+(?:\.\d+)?[^.]*)\./)[1]} in ${g.periods.at(-1)}. You guessed ${want.text.split("You guessed ")[1].split(":")[0]}: ${want.verdict}.`);
+  // The story comes back at the guessed period, and the thread counts the guess.
+  for (const sel of ["#story-narrative", "#story-scrolly"]) assert.equal(await p.locator(sel).isHidden(), false);
+  assert.equal(await p.locator("#story-chart .period-out").textContent(), g.periods.at(-1));
+  assert.match(await p.locator("#thread-story").textContent(), /guessed 1/);
+  assert.deepEqual(JSON.parse(await p.evaluate(() => localStorage.getItem("sgraphs.guessed"))), ["coe"]);
+  // Remembered: a reload opens in guess mode again; turning it off restores the story and forgets the preference.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/coe");
+  await p.locator(".guess-svg").waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#story-scrolly").isHidden(), true);
+  await p.locator("#guess-toggle").click();
+  assert.equal(await p.locator("#story-guess").isHidden(), true);
+  assert.equal(await p.locator("#story-scrolly").isHidden(), false);
+  assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.guessmode")), null);
+  assert.equal(api(), api0, "no API calls");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("guess first: Skip shows the answer without counting a guess; reduced motion reveals at once; dragging places the guess; every story has a question", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  await p.goto(BASE + "#/story/ageing?guess=1");
+  await p.locator(".guess-svg").waitFor({ timeout: 15000 });
+  await p.locator(".guess-skip").click();
+  assert.match(await p.locator(".guess-result").textContent(), /^It was [\d.]+% of residents in \d{4}\.$/);
+  assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.guessed")), null, "a skip is not a guess");
+  assert.equal(await p.locator(".guess-marker").getAttribute("visibility"), "hidden");
+  // Drag the marker (pointer), then reveal: no animation frames needed under reduced motion.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/hdb-towns?guess=1");
+  await p.locator(".guess-svg").waitFor({ timeout: 15000 });
+  const b = await p.locator(".guess-handle").boundingBox();
+  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down();
+  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 60, { steps: 5 }); await p.mouse.up();
+  assert.match(await p.locator(".guess-label").textContent(), /^Your guess: S\$[\d,]+$/);
+  await p.locator(".guess-reveal").click();
+  assert.equal(await p.locator(".guess-result").isHidden(), false, "at once");
+  assert.match(await p.locator(".guess-result").textContent(), /You guessed S\$[\d,]+: (\d+(\.\d)?% (high|low)|within 2%, spot on)\.$/);
+  assert.equal(await p.locator(".guess-truth").getAttribute("visibility"), "visible");
+  // Every story with data offers the toggle.
+  for (const slug of Object.keys(STORY)) {
+    await p.goto("about:blank");
+    await p.goto(BASE + `#/story/${slug}`);
+    await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+    assert.equal(await p.locator("#guess-bar").isHidden(), false, `${slug} offers Guess first`);
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+test("guess first on phones (360/390/430): no overflow, the marker and buttons are 44×44, labels stay on screen", async () => {
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    for (const slug of ["coe", "visitors-recovery", "throughput"]) {
+      await p.goto("about:blank");
+      await p.goto(BASE + `#/story/${slug}?guess=1`);
+      await p.locator(".guess-svg").waitFor({ timeout: 15000 });
+      const h = await p.locator(".guess-handle").boundingBox();
+      await p.locator(".guess-handle").focus();
+      for (let k = 0; k < 30; k++) await p.keyboard.press("ArrowUp");
+      await p.locator(".guess-reveal").click();
+      const m = await p.evaluate(() => ({
+        over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        small: [...document.querySelectorAll("#guess-toggle, .guess-actions button:not([hidden])")].map((b) => b.getBoundingClientRect()).filter((r) => r.width && (r.width < 44 || r.height < 44)).length,
+        labels: [...document.querySelectorAll(".guess-label, .guess-truth-label")].map((t) => t.getBoundingClientRect()).every((r) => r.right <= document.documentElement.clientWidth + 1),
+      }));
+      assert.ok(h.width >= 44 && h.height >= 44, `${w} ${slug}: marker target ${Math.round(h.width)}×${Math.round(h.height)}`);
+      assert.equal(m.over, 0, `${w} ${slug}: no sideways scroll`);
+      assert.equal(m.small, 0, `${w} ${slug}: buttons ≥44`);
+      assert.ok(m.labels, `${w} ${slug}: labels on screen`);
     }
     await ctx.close();
   }
