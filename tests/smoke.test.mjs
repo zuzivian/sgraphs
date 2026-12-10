@@ -2161,3 +2161,31 @@ test("guess first on phones (360/390/430): no overflow, the marker and buttons a
     await ctx.close();
   }
 });
+test("guess first: the hidden story stays laid out at full width (no rebuild on reveal), is inert, and nothing in it paints", async () => {
+  for (const w of [390, 1280]) {
+    const { p, ctx, errors } = await storyPage({ width: w, reducedMotion: "reduce", only: ["coe"] });
+    await p.goto(BASE + "#/story/coe?guess=1");
+    await p.locator(".guess-svg").waitFor({ timeout: 15000 });
+    const m = await p.evaluate(() => {
+      const parts = [...document.querySelectorAll(".story-narrative, .scrolly, .story-notes")];
+      const svg = document.querySelector("#story-chart svg");
+      window.__chartSvg = svg;
+      return {
+        inert: parts.every((el) => el.inert),
+        height: parts.map((el) => el.getBoundingClientRect().height),
+        painted: parts.flatMap((el) => [...el.querySelectorAll("*")]).filter((x) => getComputedStyle(x).visibility !== "hidden").length,
+        plotW: document.querySelector("#story-chart .story-plot").clientWidth,
+      };
+    });
+    assert.equal(m.inert, true, `${w}: inert while guessing`);
+    assert.deepEqual(m.height, [0, 0, 0], `${w}: collapsed`);
+    assert.equal(m.painted, 0, `${w}: nothing inside paints`);
+    assert.ok(m.plotW > 200, `${w}: the chart is laid out at its real width (${m.plotW}px)`);
+    await p.locator(".guess-skip").click();
+    await p.waitForFunction(() => !document.querySelector(".story").classList.contains("guessing"));
+    assert.equal(await p.evaluate(() => document.querySelector("#story-chart svg") === window.__chartSvg), true, `${w}: the chart was not rebuilt on reveal`);
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll(".story-narrative, .scrolly, .story-notes")].some((el) => el.inert)), false);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
