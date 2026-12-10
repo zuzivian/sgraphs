@@ -1,6 +1,7 @@
 // "You've explored N of 12 stories": a discovery thread. Which stories this browser has opened is
 // kept in localStorage on this device only (never sent anywhere), and the reader can forget it.
 import { STORIES } from "./stories.js";
+import { guessed, forgetGuessed } from "./guess.js";
 
 const KEY = "sgraphs.explored";
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -37,7 +38,7 @@ export function nextStory(seen, current = null, ok = () => true) {
 }
 
 /** The thread's markup: count, one dot per story (filled = explored), the next suggestion, a Forget button. */
-export function threadHtml(seen, current = null, ok = () => true) {
+export function threadHtml(seen, current = null, ok = () => true, nGuessed = 0) {
   const n = STORIES.length, k = seen.length, next = nextStory(seen, current, ok);
   const count = k === 0 ? `<span><b>${n} stories</b> to explore</span>`
     : k >= n ? `<span>You've explored <b>all ${n}</b> stories</span>`
@@ -45,16 +46,17 @@ export function threadHtml(seen, current = null, ok = () => true) {
   const dots = `<span class="thread-dots" aria-hidden="true">${STORIES.map((s) => `<i class="${seen.includes(s.slug) ? "on" : ""}${s.slug === current ? " cur" : ""}"></i>`).join("")}</span>`;
   const go = next ? `<a class="thread-next" href="#/story/${next.slug}">${k === 0 ? "Start with" : "Next"}: ${esc(next.title)} <span aria-hidden="true">→</span></a>` : "";
   const forget = k ? `<button type="button" class="thread-forget" title="Clears the list this browser keeps">Forget<span class="sr-only"> which stories I've explored</span></button>` : "";
-  return `${count}${dots}${go}<span class="thread-note">Kept on this device only${forget ? " · " : ""}${forget}</span>`;
+  const g = nGuessed ? `<span class="thread-guessed">· guessed <b>${nGuessed}</b></span>` : "";
+  return `${count}${g}${dots}${go}<span class="thread-note">Kept on this device only${forget ? " · " : ""}${forget}</span>`;
 }
 
 /** Fill (and keep filling) a thread element. */
 export function renderThread(el, current = null, ok = () => true) {
   if (!el) return;
   const paint = () => {
-    el.innerHTML = threadHtml(explored(), current, ok);
+    el.innerHTML = threadHtml(explored(), current, ok, guessed().length);
     el.querySelector(".thread-forget")?.addEventListener("click", () => {
-      forgetExplored();
+      forgetExplored(); forgetGuessed();
       paint();
       document.querySelectorAll(".story-card.seen").forEach((li) => li.classList.remove("seen"));
       el.querySelector(".thread-next")?.focus();
