@@ -30,6 +30,7 @@ import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
 import { sharePage } from "../src/share.js";
+import { freshnessFor, latestPeriod } from "../src/freshness.js";
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -586,14 +587,21 @@ if (!process.env.SKIP_STORIES) {
     },
   };
   mkdirSync(new URL("stories/", out), { recursive: true });
+  // Freshness: each story's latest period against its sources' coverage end, from the catalogue
+  // snapshot above (0 extra data.gov.sg requests).
+  const catById = new Map(datasets.map((d) => [d.id, d]));
+  const freshness = [];
   for (const [slug, make] of Object.entries(builders)) {
     const lines = [];
     const log = (l) => lines.push(l);
     try {
       const story = await make(log);
       const st = story.stats;
-      writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
       const meta = STORIES.find((x) => x.slug === slug);
+      const fr = freshnessFor(slug, story, meta?.sources, catById);
+      story.asOf = fr.asOf;
+      freshness.push(fr.row);
+      writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify({ ...story, builtAt: new Date().toISOString() }));
       if (meta) writeFileSync(new URL(`s/${slug}.html`, out), sharePage(meta, story));
       console.log(`OK   ${slug}: periods=${st.periods} (${story.periods[0]}..${story.periods.at(-1)}) entities=${st.entities}${st.townsSeen ? ` of ${st.townsSeen} seen` : ""}${st.rowsUsed ? ` rowsUsed=${JSON.stringify(st.rowsUsed)}` : ""}`);
       for (const l of lines) console.log(`     ${l}`);
@@ -601,8 +609,23 @@ if (!process.env.SKIP_STORIES) {
     } catch (e) {
       for (const l of lines) console.log(`     ${l}`);
       console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
+      freshness.push({ slug, after: null, limit: null, status: "missing", sources: [] });
     }
   }
+  // Before/after: the live site's previous story files (12 small reads of our own site).
+  console.log("\n--- freshness ---");
+  const liveBase = process.env.STORIES_LIVE_URL || `https://${PROXIED_HOSTS[0]}/stories/`;
+  for (const row of freshness) {
+    row.before = null;
+    if (liveBase !== "none") {
+      try { const r = await fetch(`${liveBase}${row.slug}.json`, { signal: AbortSignal.timeout(15000) }); if (r.ok) row.before = latestPeriod(await r.json()); } catch { /* not reachable: before stays blank */ }
+    }
+  }
+  console.log("FRESHNESS slug | live before | this build | sources cover to | status");
+  for (const r of freshness) console.log(`FRESHNESS ${r.slug} | ${r.before ?? "–"} | ${r.after ?? "–"} | ${r.limit ?? "–"} | ${r.status.toUpperCase()}${r.status === "stale" ? `: the sources cover a later period than the story (${r.sources.map((s) => `${s.id} to ${s.coverageEnd ?? "?"}`).join(", ")})` : ""}`);
+  const nStale = freshness.filter((r) => r.status === "stale").length;
+  console.log(`freshness: ${freshness.filter((r) => r.status === "ok").length} ok, ${nStale} stale, ${freshness.filter((r) => r.status === "unknown").length} unknown (no coverage date), ${freshness.filter((r) => r.status === "missing").length} missing`);
+  writeFileSync(new URL("freshness.json", out), JSON.stringify({ builtAt: new Date().toISOString(), stories: freshness }, null, 1));
 }
 
 // ---------- 6. record tables: outline for maps, the bankruptcy table's real shape, aggregation probe ----------
