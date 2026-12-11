@@ -803,3 +803,6 @@ header.site { view-transition-name: site-header; }
 @media (max-width: 640px) { .guess-card { padding: 14px 14px 12px; } .guess-q { font-size: 1.15rem; } .guess-actions .btn { flex: 1 1 auto; justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { .story.just-revealed .story-narrative, .story.just-revealed .scrolly { animation: none; } }
 :root[data-motion="off"] .story.just-revealed .story-narrative, :root[data-motion="off"] .story.just-revealed .scrolly { animation: none; }
+
+/* Data freshness: a quiet line under each story chart. */
+.as-of { margin: 6px 0 0; color: var(--ink-3); font-size: 0.82rem; }

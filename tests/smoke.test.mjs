@@ -2189,3 +2189,26 @@ test("guess first: the hidden story stays laid out at full width (no rebuild on 
     await ctx.close();
   }
 });
+// ---- Data freshness ----
+test("story pages show a quiet 'Data as of <latest period> · <source>' line under the chart", async () => {
+  const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+  const { STORIES: SS } = await import("../src/stories.js");
+  for (const slug of Object.keys(STORY)) {
+    const d = JSON.parse(STORY[slug]), s = SS.find((x) => x.slug === slug);
+    const srcs = [...s.sources, ...(d.sources || [])].filter((x, i, a) => x?.id && a.findIndex((y) => y.id === x.id) === i);
+    await p.goto("about:blank");
+    await p.goto(BASE + `#/story/${slug}`);
+    await p.locator("#story-asof:not([hidden])").waitFor({ timeout: 15000 });
+    const want = `Data as of ${d.periods.at(-1)}${srcs.length ? ` · ${srcs[0].name}${srcs.length > 1 ? ` and ${srcs.length - 1} more` : ""}` : ""}`;
+    assert.equal(await p.locator("#story-asof").textContent(), want, slug);
+  }
+  // A built story carries asOf from the build (its sources' catalogue names): that is what shows.
+  const coe = JSON.parse(STORY.coe);
+  await p.route("**/stories/coe.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...coe, asOf: { period: coe.periods.at(-1), status: "ok", limit: "2026-10-31", sources: [{ id: "d_x", name: "COE Bidding Results / Prices" }] } }) }));
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/coe");
+  await p.locator("#story-asof:not([hidden])").waitFor({ timeout: 15000 });
+  assert.equal(await p.locator("#story-asof").textContent(), `Data as of ${coe.periods.at(-1)} · COE Bidding Results / Prices`);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

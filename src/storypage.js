@@ -16,6 +16,7 @@ import { topicLabel } from "./discover.js";
 import { shareUrl, moreStories } from "./share.js";
 import { renderPoke, pokeOrder } from "./poke.js";
 import { syncCompareParam } from "./compare.js";
+import { asOfText } from "./freshness.js";
 import { guessSeries, mountGuess, markGuessed, guessMode, setGuessMode } from "./guess.js";
 import { renderThread, markCards, markExplored } from "./explored.js";
 
@@ -207,7 +208,7 @@ export async function renderStory(view, slug, { signal } = {}) {
         <div class="story-narrative" id="story-narrative"></div></header>
       <div class="scrolly" id="story-scrolly">
         <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
-          <p class="note" id="story-size"></p></section>
+          <p class="note" id="story-size"></p><p class="as-of" id="story-asof" hidden></p></section>
       </div>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
@@ -235,6 +236,9 @@ export async function renderStory(view, slug, { signal } = {}) {
   if (d.size?.note) $("#story-size").textContent = d.size.note;
   if (d.footnotes?.length) $("#story-size").insertAdjacentHTML("afterend", `<ul class="story-footnotes">${d.footnotes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
   const sources = [...s.sources, ...(d.sources || [])].filter((x, i, a) => x?.id && a.findIndex((y) => y.id === x.id) === i);
+  // A quiet "Data as of <period> · <source>" under the chart (the build records it in d.asOf).
+  const asOf = asOfText(d, d.asOf?.sources?.length ? d.asOf.sources : sources);
+  if (asOf) { $("#story-asof").textContent = asOf; $("#story-asof").hidden = false; }
   const accessed = new Date();
   $("#story-sources").innerHTML = sources.map((src) => `<li><a href="#/d/${esc(src.id)}">${esc(src.name)}</a>${src.role ? ` <span class="src-role">(${esc(src.role)})</span>` : ""} · <a href="${esc(CONFIG.datasetPage(src.id))}" target="_blank" rel="noopener">data.gov.sg <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
     <p class="cite">${esc(citeAPA({ id: src.id, name: src.name, agency: src.agency, updated: d.builtAt }, accessed))}</p></li>`).join("");
