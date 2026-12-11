@@ -28,6 +28,14 @@ export function periodEnd(label) {
   if (p.grain === "quarter") return iso(p.y, p.n * 3, lastDay(p.y, p.n * 3));
   return iso(p.y, p.n, lastDay(p.y, p.n));
 }
+/** The first day (ISO date) of a period label, or null. Pure. */
+export function periodStart(label) {
+  const p = parsePeriod(label);
+  if (!p) return null;
+  if (p.grain === "year") return iso(p.y, 1, 1);
+  if (p.grain === "quarter") return iso(p.y, p.n * 3 - 2, 1);
+  return iso(p.y, p.n, 1);
+}
 /** The last day of the period after this one (the next year, quarter or month), or null. Pure. */
 export function nextPeriodEnd(label) {
   const p = parsePeriod(label);
@@ -40,18 +48,23 @@ export function nextPeriodEnd(label) {
 
 /**
  * Freshness of one story: compares its latest period with its sources' coverage ends. A story can
- * be no newer than its slowest source, so the limit is the earliest coverage end among the sources
- * that state one. It is "stale" when that limit covers the whole of the next period (so partial
- * periods and rounding in coverage dates never flag it). Returns
- * { latest, latestEnd, limit, status: "ok" | "stale" | "unknown", sources }. Pure.
+ * be no newer than its slowest *current* source, so the limit is the earliest coverage end among
+ * the sources that still reach its latest period; an archived source that ends before it (e.g.
+ * 2000–2012 resale prices, used only for history) can neither limit the story nor hide staleness.
+ * It is "stale" when that limit covers the whole of the next period (so partial periods and
+ * rounding in coverage dates never flag it). Returns
+ * { latest, latestEnd, limit, status: "ok" | "stale" | "unknown", sources } where each source has
+ * counted: true when it set or could set the limit. Pure.
  */
 export function storyFreshness(latest, sources = []) {
-  const latestEnd = periodEnd(latest);
-  const ends = sources.map((s) => String(s.coverageEnd || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const latestEnd = periodEnd(latest), latestStart = periodStart(latest);
+  const day = (s) => { const d = String(s.coverageEnd || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; };
+  const counted = (s) => Boolean(day(s) && latestStart && day(s) >= latestStart);
+  const ends = sources.filter(counted).map(day).sort();
   const limit = ends[0] || null;
   let status = "unknown";
   if (latestEnd && limit) status = limit >= nextPeriodEnd(latest) ? "stale" : "ok";
-  return { latest, latestEnd, limit, status, sources: sources.map(({ id, name, coverageEnd, lastUpdatedAt }) => ({ id, name, coverageEnd: coverageEnd || null, lastUpdatedAt: lastUpdatedAt || null })) };
+  return { latest, latestEnd, limit, status, sources: sources.map((s) => ({ id: s.id, name: s.name, coverageEnd: s.coverageEnd || null, lastUpdatedAt: s.lastUpdatedAt || null, counted: counted(s) })) };
 }
 
 /** The story's latest period: the last period label in its data. Pure. */

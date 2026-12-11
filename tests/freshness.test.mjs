@@ -1,9 +1,8 @@
-// Data freshness: period arithmetic, the stale rule, the story-page line, and (after a build)
-// a check that fails when any story's latest period is older than its source datasets'.
+// Data freshness: period arithmetic, the stale rule, the story-page line, and the build step's
+// per-story check. The build itself fails when a story is stale (scripts/build.mjs, freshness gate).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { parsePeriod, periodEnd, nextPeriodEnd, storyFreshness, latestPeriod, asOfText, staleStories, freshnessFor } from "../src/freshness.js";
+import { parsePeriod, periodEnd, periodStart, nextPeriodEnd, storyFreshness, latestPeriod, asOfText, staleStories, freshnessFor } from "../src/freshness.js";
 import { storyFixtures } from "./fixtures/stories-json.mjs";
 
 test("periodEnd / nextPeriodEnd: years, quarters and months (leap years included)", () => {
@@ -62,15 +61,19 @@ test("freshnessFor (the build step): sources from stories.js and the story, look
     assert.deepEqual(staleStories({ stories: [st.row] }).length, 1);
   }
 });
-// After `npm run build`: every story must be as new as its sources allow.
-const REPORT = new URL("../dist/freshness.json", import.meta.url);
-test("built stories are as new as their source datasets (dist/freshness.json; skipped without a build)", { skip: !existsSync(REPORT) && "no dist/freshness.json: run `npm run build` first" }, () => {
-  const report = JSON.parse(readFileSync(REPORT, "utf8"));
-  assert.deepEqual(staleStories(report), [], "stories older than their datasets");
-  // Each built story records the period it is as of, and it is the story's own latest period.
-  const dir = new URL("../dist/stories/", import.meta.url);
-  for (const f of existsSync(dir) ? readdirSync(dir).filter((x) => x.endsWith(".json")) : []) {
-    const d = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
-    assert.equal(d.asOf?.period, latestPeriod(d), `${f}: asOf matches its latest period`);
-  }
+test("storyFreshness: archived sources that end before the story's latest period don't count (hdb-towns' 2012 table)", () => {
+  assert.equal(periodStart("2026 Q2"), "2026-04-01");
+  assert.equal(periodStart("Oct 2026"), "2026-10-01");
+  assert.equal(periodStart("2025"), "2025-01-01");
+  const archived = { id: "d_old", name: "Resale 2000–Feb 2012", coverageEnd: "2012-02-01" };
+  // With only the archive counted, a stale current table was hidden; now the current tables decide.
+  const f = storyFreshness("2026 Q2", [archived, { id: "d_now", coverageEnd: "2026-12-31" }, { id: "d_rent", coverageEnd: "2026-09-30" }]);
+  assert.equal(f.limit, "2026-09-30");
+  assert.equal(f.status, "stale", "both current tables cover 2026 Q3, so a story ending 2026 Q2 is behind");
+  assert.deepEqual(f.sources.map((s) => s.counted), [false, true, true]);
+  assert.equal(storyFreshness("2026 Q2", [archived, { id: "d_now", coverageEnd: "2026-06-30" }]).status, "ok");
+  assert.equal(storyFreshness("2026 Q2", [archived]).status, "unknown", "only an archive: no current source to compare with");
+  // trade-partners: annual 2025 against a source to 2026-10: 2026 isn't a complete year yet.
+  assert.equal(storyFreshness("2025", [{ id: "d_trade", coverageEnd: "2026-10-01" }]).status, "ok");
+  assert.equal(storyFreshness("2025", [{ id: "d_trade", coverageEnd: "2026-12-31" }]).status, "stale");
 });
