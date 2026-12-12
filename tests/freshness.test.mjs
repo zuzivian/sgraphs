@@ -2,7 +2,7 @@
 // per-story check. The build itself fails when a story is stale (scripts/build.mjs, freshness gate).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePeriod, periodEnd, periodStart, nextPeriodEnd, storyFreshness, latestPeriod, asOfText, staleStories, freshnessFor } from "../src/freshness.js";
+import { parsePeriod, periodEnd, periodStart, nextPeriodEnd, storyFreshness, latestPeriod, asOfText, staleStories, freshnessFor, notCountedReason } from "../src/freshness.js";
 import { storyFixtures } from "./fixtures/stories-json.mjs";
 
 test("periodEnd / nextPeriodEnd: years, quarters and months (leap years included)", () => {
@@ -76,4 +76,10 @@ test("storyFreshness: archived sources that end before the story's latest period
   // trade-partners: annual 2025 against a source to 2026-10: 2026 isn't a complete year yet.
   assert.equal(storyFreshness("2025", [{ id: "d_trade", coverageEnd: "2026-10-01" }]).status, "ok");
   assert.equal(storyFreshness("2025", [{ id: "d_trade", coverageEnd: "2026-12-31" }]).status, "stale");
+});
+test("notCountedReason: the build log says why a source didn't count (no date vs history only)", () => {
+  const f = storyFreshness("2026 Q2", [{ id: "d_old", coverageEnd: "2012-02-01" }, { id: "d_nodate" }, { id: "d_now", coverageEnd: "2026-06-30" }]);
+  assert.deepEqual(f.sources.map(notCountedReason), ["ends before the story's latest period, history only", "no coverage date", ""]);
+  assert.equal(notCountedReason({ counted: false, coverageEnd: null }), "no coverage date");
+  assert.equal(notCountedReason({ counted: false, coverageEnd: "garbage" }), "no coverage date");
 });

@@ -30,7 +30,7 @@ import { recordRoles, recordViews } from "../src/recordstats.js";
 import { townKey } from "../src/storydata.js";
 import { STORIES } from "../src/stories.js";
 import { sharePage } from "../src/share.js";
-import { freshnessFor, latestPeriod, staleStories } from "../src/freshness.js";
+import { freshnessFor, latestPeriod, staleStories, notCountedReason } from "../src/freshness.js";
 
 const out = new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
@@ -625,7 +625,7 @@ if (!process.env.SKIP_STORIES) {
   for (const r of freshness) {
     console.log(`FRESHNESS ${r.slug} | ${r.before ?? "–"} | ${r.after ?? "–"} | ${r.limit ?? "–"} | ${r.status.toUpperCase()}${r.status === "stale" ? ": the sources cover a later period than the story" : ""}`);
     // Each source and whether it counted (archived sources that end before the story's latest period don't).
-    for (const s of r.sources) console.log(`     source ${s.id} to ${s.coverageEnd ?? "?"}${s.counted ? "" : " (not counted: ends before the story's latest period, history only)"}`);
+    for (const s of r.sources) console.log(`     source ${s.id} to ${s.coverageEnd ?? "?"}${s.counted ? "" : ` (not counted: ${notCountedReason(s)})`}`);
   }
   const nStale = freshness.filter((r) => r.status === "stale").length;
   console.log(`freshness: ${freshness.filter((r) => r.status === "ok").length} ok, ${nStale} stale, ${freshness.filter((r) => r.status === "unknown").length} unknown (no coverage date), ${freshness.filter((r) => r.status === "missing").length} missing`);

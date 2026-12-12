@@ -93,3 +93,13 @@ export function freshnessFor(slug, story, metaSources = [], catById = new Map())
   const f = storyFreshness(latestPeriod(story), srcs);
   return { asOf: { period: f.latest, limit: f.limit, status: f.status, sources: f.sources }, row: { slug, after: f.latest, limit: f.limit, status: f.status, sources: f.sources } };
 }
+
+/**
+ * Why a source didn't count toward a story's freshness limit, for the build log: "no coverage
+ * date" when the catalogue gives none, else "ends before the story's latest period, history
+ * only". Empty when it counted. Pure.
+ */
+export function notCountedReason(source) {
+  if (source?.counted) return "";
+  return /^\d{4}-\d{2}-\d{2}/.test(String(source?.coverageEnd || "")) ? "ends before the story's latest period, history only" : "no coverage date";
+}
