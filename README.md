@@ -27,6 +27,7 @@ every data.gov.sg request is answered from `tests/fixtures/`.
 
 `npm run build` writes a self-contained static site to **`dist/`**. Host that folder
 anywhere static. There's no server code, no environment variables and no secrets.
+Production deploys are Vercel git builds configured by `vercel.json`; see [DEPLOY.md](DEPLOY.md).
 
 The build does three network steps, and none of them fails the build:
 
@@ -63,6 +64,12 @@ Node's `fetch` uses `HTTPS_PROXY`. `npm run build:local -- --offline` is the cop
 | `SMOKE_IDS` | two HDB datasets + one from the snapshot | Comma-separated dataset ids to smoke-fetch |
 | `SKIP_SMOKE=1` | unset | Skip the smoke fetch |
 | `SKIP_FEATURED=1` | unset | Skip precomputing `dist/featured.json` |
+| `BUILD_MAX_MINUTES` | unset | Budget for all data.gov.sg requests; once spent, later requests are skipped |
+| `PREVIOUS_SITE_URL` | the live site | Where failed steps carry `catalog.json`, `sparks.json` and stories over from (`none` = never) |
+
+**A build never fails over data.gov.sg.** When it's down, rate-limiting or over budget, failed steps
+keep the previous deployment's files (logged as `CARRIED`), and after 3 requests in a row fail with
+network errors, later requests are skipped instead of retried. Only the freshness gate fails a build.
 
 **At runtime the site never crawls the catalogue.** It uses, in order: the cached catalogue, then
 `catalog.json`, then only the first 3 live pages. When the catalogue is partial, the page says
