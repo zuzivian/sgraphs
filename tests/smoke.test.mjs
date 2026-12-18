@@ -2212,3 +2212,69 @@ test("story pages show a quiet 'Data as of <latest period> · <source>' line und
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+// ---- Guided "Try" prompts ----
+test("try prompts: each pins its answer (if any), sets Compare's A and eases to now; keyboard works; reduced motion jumps; phones fit", async () => {
+  const { storyPrompts } = await import("../src/prompts.js");
+  const { STORIES: SS, momentsFor: mf } = await import("../src/stories.js");
+  {
+    const { p, ctx, errors, api } = await storyPage({ only: ["hdb-towns"] });
+    const d = JSON.parse(STORY["hdb-towns"]), list = storyPrompts(d, mf(SS.find((x) => x.slug === "hdb-towns"), d));
+    await p.goto(BASE + "#/story/hdb-towns?at=2011%20Q2");
+    await p.locator("#story-try:not([hidden])").waitFor({ timeout: 15000 });
+    assert.deepEqual(await p.locator("#story-try .try-chip").allTextContents(), list.map((x) => x.label));
+    const api0 = api();
+    // "Who changed most": pins the answer, A at its start, the chart eases to the latest period.
+    const most = list.find((x) => x.id === "most");
+    await p.evaluate(() => { window.__seen = []; const out = document.querySelector("#story-chart .period-out"); new MutationObserver(() => window.__seen.push(out.textContent)).observe(out, { childList: true, characterData: true, subtree: true }); });
+    await p.locator(`#story-try .try-chip[data-id="most"]`).click();
+    await p.waitForFunction((l) => document.querySelector("#story-chart .period-out").textContent === l, d.periods.at(-1));
+    assert.ok((await p.evaluate(() => new Set(window.__seen).size)) >= 5, "eased, not a jump");
+    assert.match(await p.locator("#story-chart .cmp-a").textContent(), new RegExp(d.periods[most.a].replace(" ", "\\s")));
+    assert.equal(await p.locator(`#story-chart .hl-chip[data-id="${most.pin[0]}"]`).count(), 1, "the answer is pinned");
+    assert.match(await p.locator("#story-chart .cmp-delta").textContent(), new RegExp(`${d.periods[most.a]} → ${d.periods.at(-1)}: ${d.entities.find((e) => e.id === most.pin[0]).label}`));
+    assert.equal(await p.locator(`#story-try .try-chip[data-id="most"]`).getAttribute("aria-pressed"), "true");
+    // Keyboard: Tab to a prompt and press Enter; focus stays on the prompt.
+    await p.locator(`#story-try .try-chip[data-id="year"]`).focus();
+    await p.keyboard.press("Enter");
+    await p.waitForFunction((l) => document.querySelector("#story-chart .cmp-a")?.textContent.includes(l), d.periods[list.find((x) => x.id === "year").a]);
+    assert.equal(await p.evaluate(() => document.activeElement.dataset.id), "year");
+    assert.equal(api(), api0, "no API calls");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    // Reduced motion: the chart jumps straight there. Bar race prompts pin bars.
+    const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce", only: ["visitors-recovery", "climate"] });
+    const d = JSON.parse(STORY["visitors-recovery"]);
+    await p.goto(BASE + "#/story/visitors-recovery?at=Jan%202015");
+    await p.locator("#story-try:not([hidden])").waitFor({ timeout: 15000 });
+    await p.locator(`#story-try .try-chip[data-id="most"]`).click();
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), d.periods.at(-1), "at once");
+    assert.equal(await p.locator("#story-chart .race-row.pinned").count(), 1);
+    // The calendar heatmap has no Compare, so no prompts.
+    await p.goto("about:blank");
+    await p.goto(BASE + "#/story/climate");
+    await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+    assert.equal(await p.locator("#story-try").isHidden(), true);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE + "#/story/coe");
+    await p.locator("#story-try:not([hidden])").waitFor({ timeout: 15000 });
+    const m = await p.evaluate(() => ({
+      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      small: [...document.querySelectorAll("#story-try .try-chip")].map((b) => b.getBoundingClientRect()).filter((r) => r.height < 44).length,
+      row: (() => { const el = document.querySelector("#story-try"); return { scrolls: el.scrollWidth > el.clientWidth, cue: el.classList.contains("cue-r") }; })(),
+    }));
+    assert.equal(m.over, 0, `${w}: no sideways scroll`);
+    assert.equal(m.small, 0, `${w}: prompts are 44 px tall`);
+    if (m.row.scrolls) assert.equal(m.row.cue, true, `${w}: the swipe row fades at the edge`);
+    await ctx.close();
+  }
+});

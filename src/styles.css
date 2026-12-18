@@ -806,3 +806,14 @@ header.site { view-transition-name: site-header; }
 
 /* Data freshness: a quiet line under each story chart. */
 .as-of { margin: 6px 0 0; color: var(--ink-3); font-size: 0.82rem; }
+
+/* ---------- Guided exploring: "Try" prompts above each story chart (prompts.js) ---------- */
+.try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.try-label { color: var(--ink-2); font-size: 0.85rem; font-weight: 600; }
+.try-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 14px; border-radius: 999px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 0.88rem; font-weight: 600; transition: background-color var(--dur-ui) var(--ease-inout), border-color var(--dur-ui) var(--ease-inout); }
+@media (hover: hover) { .try-chip:hover { border-color: var(--brand); } }
+.try-chip[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+@media (max-width: 640px) { .try-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } .try-row::-webkit-scrollbar { display: none; } .try-chip, .try-label { flex: 0 0 auto; white-space: nowrap; } }
+@media (pointer: coarse), (max-width: 559px) { .try-chip { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .try-chip { transition: none; } }
+:root[data-motion="off"] .try-chip { transition: none; }

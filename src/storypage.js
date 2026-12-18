@@ -17,6 +17,8 @@ import { shareUrl, moreStories } from "./share.js";
 import { renderPoke, pokeOrder } from "./poke.js";
 import { syncCompareParam } from "./compare.js";
 import { asOfText } from "./freshness.js";
+import { storyPrompts } from "./prompts.js";
+import { scrollCue } from "./scrollcue.js";
 import { guessSeries, mountGuess, markGuessed, guessMode, setGuessMode } from "./guess.js";
 import { renderThread, markCards, markExplored } from "./explored.js";
 
@@ -207,7 +209,7 @@ export async function renderStory(view, slug, { signal } = {}) {
         <section class="story-guess" id="story-guess" aria-label="Guess first" hidden></section>
         <div class="story-narrative" id="story-narrative"></div></header>
       <div class="scrolly" id="story-scrolly">
-        <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
+        <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="try-row" id="story-try" role="group" aria-label="Try a comparison" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
           <p class="note" id="story-size"></p><p class="as-of" id="story-asof" hidden></p></section>
       </div>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
@@ -285,8 +287,33 @@ export async function renderStory(view, slug, { signal } = {}) {
     $("#play-from-start").addEventListener("click", () => { chart.setPeriod(0, true); chart.play(); });
   }
   const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d, s);
+  tryPrompts($("#story-try"), chart, d, momentsFor(s, d));
   const guess = guessFirst(slug, s, d, chart);
   return () => { guess.destroy(); walk.destroy(); chart.destroy(); };
+}
+
+/**
+ * Guided exploring: computed "Try" prompts above the chart. Each pins its answer (if any), sets
+ * Compare's moment A and eases the chart to B (reduced motion: jumps), so the readout under the
+ * controls gives the computed change. Buttons, so they work from the keyboard; one swipeable row
+ * on phones.
+ */
+function tryPrompts(row, chart, d, moments) {
+  const list = storyPrompts(d, moments);
+  if (!row || !list.length || !chart.compare) return;
+  row.innerHTML = `<span class="try-label">Try:</span>` + list.map((p) => `<button type="button" class="chip try-chip" data-id="${esc(p.id)}" aria-pressed="false">${esc(p.label)}</button>`).join("");
+  row.hidden = false;
+  scrollCue(row);
+  row.addEventListener("click", (e) => {
+    const b = e.target.closest(".try-chip");
+    if (!b) return;
+    const p = list.find((x) => x.id === b.dataset.id);
+    row.querySelectorAll(".try-chip").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    chart.pause?.();
+    if (p.pin) (d.kind === "barrace" ? chart.setPinned?.(p.pin) : chart.setHighlight?.(p.pin));
+    chart.compare.set(p.a, { focus: false });
+    chart.scrubTo(p.to);
+  });
 }
 
 /**

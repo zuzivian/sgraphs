@@ -140,5 +140,6 @@ export function mountPyramid(root, data, opts = {}) {
     destroy() { tl.destroy(); ro.disconnect(); },
     get playing() { return tl.playing; }, get period() { return tl.period; },
     play: tl.play, pause: tl.pause, setPeriod: tl.setPeriod, scrubTo: tl.scrubTo, get reducedMotion() { return tl.reducedMotion; },
+    get compare() { return tl.compare; },
   };
 }
