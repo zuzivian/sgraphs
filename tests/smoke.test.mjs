@@ -2278,3 +2278,95 @@ test("try prompts: each pins its answer (if any), sets Compare's A and eases to 
     await ctx.close();
   }
 });
+
+test("story: find your cohort on the pyramids (birth year stays on the device)", async () => {
+  const { cohortText } = await import("../src/cohort.js");
+  const d = JSON.parse(STORY.ageing);
+  {
+    const { p, ctx, errors, api } = await storyPage({ reducedMotion: "reduce", only: ["ageing", "women-at-work"] });
+    await p.goto(BASE + "#/story/ageing?at=2025");
+    await p.locator(".cohort-year").waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".pyr-bar.cohort").count(), 0, "nothing highlighted until asked");
+    // A bad year is refused with a message; nothing is stored.
+    await p.fill(".cohort-year", "3000");
+    await p.keyboard.press("Enter");
+    assert.match(await p.locator(".cohort-out").textContent(), /^Enter a year from 1890 to 2025\.$/);
+    assert.equal(await p.locator(".cohort-year").getAttribute("aria-invalid"), "true");
+    assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.birthyear")), null);
+    // Keyboard: type a year and press Enter.
+    await p.fill(".cohort-year", "1990");
+    await p.keyboard.press("Enter");
+    const i2025 = d.periods.indexOf("2025");
+    await p.waitForFunction((t) => document.querySelector(".cohort-out").textContent === t, cohortText(d, i2025, 1990));
+    assert.equal(await p.locator(".pyr-bar.cohort").count(), 2, "men's and women's bar for the band");
+    assert.equal(await p.locator(".tick.age.cohort").textContent(), "35–39");
+    assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.birthyear")), "1990");
+    assert.ok(!p.url().includes("1990"), "never in the URL");
+    // The highlight follows the timeline: Home jumps to 1990, when this person was 0.
+    await p.locator("#story-chart .story-plot").focus();
+    await p.keyboard.press("Home");
+    await p.waitForFunction(() => document.querySelector(".tick.age.cohort")?.textContent === "0–4");
+    assert.match(await p.locator(".cohort-out").textContent(), /^Born 1990: in 1990 you were about 0, ages 0–4/);
+    // Born later than the year shown: no band.
+    await p.fill(".cohort-year", "1995");
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => document.querySelector(".cohort-out").textContent === "Born 1995: not born yet in 1990.");
+    assert.equal(await p.locator(".pyr-bar.cohort").count(), 0);
+    // It's remembered on this device, for the other pyramid too; Forget clears it.
+    await p.goto("about:blank");
+    await p.goto(BASE + "#/story/women-at-work?at=2025");
+    await p.locator(".cohort-year").waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".cohort-year").inputValue(), "1995");
+    await p.waitForFunction(() => /^Born 1995: in 2025 you were about 30, ages 30–34\. Labour-force participation rate: men [\d.]+%, women [\d.]+%\.$/.test(document.querySelector(".cohort-out").textContent));
+    assert.equal(await p.locator(".pyr-bar.cohort").count(), 2);
+    await p.locator(".cohort-forget").click();
+    assert.equal(await p.locator(".pyr-bar.cohort").count(), 0);
+    assert.equal(await p.locator(".cohort-out").textContent(), "");
+    assert.equal(await p.evaluate(() => localStorage.getItem("sgraphs.birthyear")), null);
+    assert.equal(await p.locator(".cohort-forget").isHidden(), true);
+    assert.equal(api(), 0, "no API calls");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    // While playing, the live region is quiet and the highlight climbs the bands.
+    const { p, ctx, errors } = await storyPage({ only: ["ageing"] });
+    await p.goto(BASE + "#/story/ageing?at=1990");
+    await p.locator(".cohort-year").waitFor({ timeout: 15000 });
+    await p.fill(".cohort-year", "1980");
+    await p.keyboard.press("Enter");
+    await p.evaluate(() => { window.__bands = []; new MutationObserver(() => { const t = document.querySelector(".tick.age.cohort")?.textContent; if (t && window.__bands.at(-1) !== t) window.__bands.push(t); }).observe(document.querySelector("#story-chart"), { subtree: true, attributes: true, attributeFilter: ["class"] }); });
+    await p.locator("#story-chart .play").click();
+    await p.waitForFunction(() => window.__bands.length >= 3, null, { timeout: 20000 });
+    assert.equal(await p.locator(".cohort-out").getAttribute("aria-live"), "off");
+    const bands = await p.evaluate(() => window.__bands);
+    const lo = (b) => Number(b.match(/^\d+/)[0]);
+    assert.ok(bands.every((b, k) => k === 0 || lo(b) > lo(bands[k - 1])), `climbs: ${bands.join(" → ")}`);
+    await p.locator("#story-chart .play").click();
+    assert.equal(await p.locator(".cohort-out").getAttribute("aria-live"), "polite");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE + "#/story/ageing?at=2025");
+    await p.locator(".cohort-year").waitFor({ timeout: 15000 });
+    await p.locator(".cohort-year").tap();
+    await p.fill(".cohort-year", "1990");
+    await p.locator(".cohort-go").tap();
+    await p.locator(".pyr-bar.cohort").first().waitFor();
+    const m = await p.evaluate(() => ({
+      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      small: [...document.querySelectorAll(".cohort-form input, .cohort-form button:not([hidden])")].map((b) => b.getBoundingClientRect()).filter((r) => r.height < 44).length,
+      font: parseFloat(getComputedStyle(document.querySelector(".cohort-year")).fontSize),
+    }));
+    assert.equal(m.over, 0, `${w}: no sideways scroll`);
+    assert.equal(m.small, 0, `${w}: 44 px targets`);
+    assert.ok(m.font >= 16, `${w}: 16 px input, so phones don't zoom`);
+    await ctx.close();
+  }
+});
