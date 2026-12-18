@@ -57,11 +57,11 @@ export function mountCompare(controls, opts) {
     if (a >= 0) mark.style.setProperty("--p", String(markFraction(a, N, times)));
     controls.classList.toggle("comparing", a >= 0);
   }
-  function set(i) {
+  function set(i, { focus = true } = {}) {
     a = Math.max(0, Math.min(N - 1, i));
     render(); opts.onChange(a);
     opts.announce?.(`Moment A: ${labels[a]}. Move the timeline to compare.`);
-    box.querySelector(".cmp-swap")?.focus();
+    if (focus) box.querySelector(".cmp-swap")?.focus();
   }
   function clear() {
     a = -1;

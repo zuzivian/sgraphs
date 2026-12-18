@@ -242,6 +242,11 @@ export function mountBarRace(root, data, opts = {}) {
     setPeriod: (i, announce) => tl.setPeriod(Math.max(0, i - views[mode].from), announce),
     scrubTo: (i) => tl.scrubTo(Math.max(0, i - views[mode].from)),
     setPinned: setPins,
+    // Compare, in data.periods indices (the timeline counts from the current view's first period).
+    get compare() {
+      const tc = tl?.compare, from = views[mode].from;
+      return tc && { get a() { return tc.a < 0 ? -1 : tc.a + from; }, set: (i, o) => tc.set(Math.max(0, i - from), o), clear: () => tc.clear() };
+    },
     get pinned() { return pins.slice(); },
     /** The current view: { id, label, unit, valueOf(e, i), entities, fmt, from } (for callers' readouts). */
     get view() { const V = views[mode]; return { id: mode, label: V.label, unit: V.unit ?? (V.pct || V.ref ? "%" : ""), valueOf: V.valueOf, entities: V.entities, fmt: V.fmt, from: V.from, top: V.top }; },
