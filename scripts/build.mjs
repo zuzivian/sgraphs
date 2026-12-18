@@ -11,9 +11,17 @@
 //   SPARKS_N=300              how many Explore cards get a sparkline (0 = none; 1 request each)
 //   SPARKS_CACHE_URL=…        previous sparks.json to reuse unchanged datasets from (default: the
 //                             live site); SPARKS_CACHE_URL=none fetches every sparkline again
+//   BUILD_MAX_MINUTES=…       time budget for all data.gov.sg requests (see scripts/net.mjs)
+//   PREVIOUS_SITE_URL=…       the deployed site to carry files over from when data.gov.sg fails
+//                             (default: the live site; none = never carry over)
+//   BUILD_OUT_DIR=…           write somewhere other than dist/ (tests)
+// Never fails over data.gov.sg: a failed or partial step keeps the previous site's file (catalogue,
+// sparklines, stories) or leaves the browser to load it, so dist/ is always a working site. The
+// only failure is the freshness gate below (a story older than its own datasets).
 import { rmSync, mkdirSync, cpSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { CONFIG as APP } from "../src/config.js";
 import { parseCatalogPage, parseRows, parseDatasetMeta, inferSpec, buildSeries, detectWide, wideToLong, isChartable, formatPeriod } from "../src/parse.js";
 import { UPSTREAM, PROXIED_HOSTS } from "../src/config.js";
@@ -22,7 +30,7 @@ import { summarize, caption } from "../src/insights.js";
 import { buildHdbTowns, buildVisitors, buildPyramid, buildClimate, findByTitle, buildCoe, buildThroughput, buildLfpr, unitFromMeta, buildIncome, incomeMeasure, buildTrade, buildIndustry, buildAreaAgeing, buildAreaAgeingCensus, yearFromTitle, buildPrices } from "../src/storydata.js";
 import { countByMonth, toQuarters, frozenFromJson, frozenComplete, LIVE } from "../src/resalecounts.js";
 import { freezeResaleHistory, FROZEN_FILE } from "./freeze-resale-history.mjs";
-import { get, fetchTable } from "./net.mjs";
+import { get, fetchTable, netState } from "./net.mjs";
 import { annotate, pickSparkTargets, facetCounts, topicLabel } from "../src/discover.js";
 import { sparkFrom, fromCache } from "../src/sparks.js";
 import { REGIONS, TOWN_REGION, areasFromGeoJson, mapTownRegions, outlineFromGeoJson } from "../src/regions.js";
@@ -32,7 +40,7 @@ import { STORIES } from "../src/stories.js";
 import { sharePage } from "../src/share.js";
 import { freshnessFor, latestPeriod, staleStories, notCountedReason } from "../src/freshness.js";
 
-const out = new URL("../dist/", import.meta.url);
+const out = process.env.BUILD_OUT_DIR ? pathToFileURL(process.env.BUILD_OUT_DIR.replace(/\/?$/, "/")) : new URL("../dist/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const f of ["index.html", "favicon.svg", "og.png"]) cpSync(new URL(`../${f}`, import.meta.url), new URL(f, out));
@@ -45,6 +53,17 @@ for (const st of STORIES) writeFileSync(new URL(`s/${st.slug}.html`, out), share
 console.log(`share pages: ${STORIES.length} -> dist/s/`);
 
 if (process.env.SKIP_SNAPSHOT) { console.log("SKIP_SNAPSHOT set; no network steps"); process.exit(0); }
+
+// Carry-over: the deployed site's copy of a file, used when this build couldn't make its own.
+const prevBase = (process.env.PREVIOUS_SITE_URL || `https://${PROXIED_HOSTS[0]}/`).replace(/\/?$/, "/");
+const carried = [];
+async function previous(path) {
+  if (/^none\/$/.test(prevBase)) return null;
+  try {
+    const r = await fetch(`${prevBase}${path}`, { signal: AbortSignal.timeout(20000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
 
 // ---------- 1. catalogue snapshot ----------
 const maxMinutes = process.env.SNAPSHOT_MAX_MINUTES ? Number(process.env.SNAPSHOT_MAX_MINUTES) : 40;
@@ -67,9 +86,20 @@ try {
 } catch (e) {
   stopReason = e.message;
 }
-const datasets = [...new Map(all.map((d) => [d.id, d])).values()];
+let datasets = [...new Map(all.map((d) => [d.id, d])).values()];
 const complete = pages != null && pagesFetched >= pages && !stopReason;
-if (datasets.length) {
+// A partial or failed snapshot: keep the previous site's catalogue if it holds more.
+let prevCat = null;
+if (!complete) {
+  prevCat = await previous("catalog.json");
+  if (prevCat?.datasets?.length > datasets.length) {
+    console.log(`CARRIED catalog.json from ${prevBase}: ${prevCat.datasets.length} datasets (${prevCat.complete ? "complete" : `partial, ${prevCat.pagesFetched}/${prevCat.pages} pages`}, fetched ${prevCat.fetchedAt}); this build got ${datasets.length} (${stopReason || "incomplete"})`);
+    datasets = prevCat.datasets;
+    writeFileSync(new URL("catalog.json", out), JSON.stringify(prevCat));
+    carried.push("catalog.json");
+  } else prevCat = null;
+}
+if (prevCat) { /* written above */ } else if (datasets.length) {
   const catJson = JSON.stringify({ fetchedAt: new Date().toISOString(), complete, pages, pagesFetched, datasets });
   writeFileSync(new URL("catalog.json", out), catJson);
   const lean = JSON.stringify({ fetchedAt: "", complete, pages, pagesFetched, datasets: datasets.map(({ size, frequency, collections, ...d }) => d) });
@@ -183,7 +213,7 @@ async function buildSparks() {
   const t0 = Date.now();
   const targets = pickSparkTargets(annotate(datasets), { n: SPARKS_N, cap: 0.15 });
   // Reuse the live site's previous sparks.json for datasets whose lastUpdatedAt hasn't changed.
-  const cacheUrl = process.env.SPARKS_CACHE_URL || `https://${PROXIED_HOSTS[0]}/sparks.json`;
+  const cacheUrl = process.env.SPARKS_CACHE_URL || (/^none\/$/.test(prevBase) ? "none" : `${prevBase}sparks.json`);
   let prev = null;
   if (cacheUrl !== "none") {
     try {
@@ -193,7 +223,7 @@ async function buildSparks() {
     } catch (e) { console.log(`sparklines cache: ${cacheUrl} unreachable (${e.message}); fetching all`); }
   }
   const sparks = {}, skips = {}, failed = [], skipped = [];
-  let reused = 0, retried = 0;
+  let reused = 0, retried = 0, keptOld = 0;
   const counted = [];
   for (const [k, d] of targets.entries()) {
     const hit = fromCache(prev, d);
@@ -209,13 +239,18 @@ async function buildSparks() {
       if (s.skip) { skipped.push(`${d.id} (${s.skip})`); if (d.updated) skips[d.id] = { updated: d.updated, skip: s.skip, v2: true }; }
       else { sparks[d.id] = d.updated ? { ...s, updated: d.updated } : s; if (s.counted) counted.push(d.id); }
       if (prev?.skips?.[d.id]?.updated === d.updated) retried++;
-    } catch (e) { failed.push(`${d.id} (${e.message.slice(0, 80)})`); }
+    } catch (e) {
+      // A failed fetch keeps last deploy's sparkline (it may be a little old) rather than none.
+      const old = prev?.sparks?.[d.id];
+      if (old && Array.isArray(old.points)) { sparks[d.id] = old; keptOld++; }
+      failed.push(`${d.id} (${e.message.slice(0, 80)})`);
+    }
     if ((k + 1) % 50 === 0) console.log(`sparklines ${k + 1}/${targets.length} (${Math.round((Date.now() - t0) / 1000)} s)`);
   }
   const body = JSON.stringify({ builtAt: new Date().toISOString(), n: SPARKS_N, sparks, skips });
   writeFileSync(new URL("sparks.json", out), body);
   const okList = targets.filter((d) => sparks[d.id]);
-  console.log(`sparklines: attempted=${targets.length} (of N=${SPARKS_N}) ok=${okList.length} failed=${failed.length} skipped=${skipped.length} reused-from-cache=${reused} fetched=${targets.length - reused} time=${Math.round((Date.now() - t0) / 1000)} s`);
+  console.log(`sparklines: attempted=${targets.length} (of N=${SPARKS_N}) ok=${okList.length} failed=${failed.length} skipped=${skipped.length} reused-from-cache=${reused} kept-old-on-failure=${keptOld} fetched=${targets.length - reused} time=${Math.round((Date.now() - t0) / 1000)} s`);
   console.log(`  record tables: ${counted.length} sparklines counted from rows; ${retried} datasets re-fetched because their cached skip predates record counting`);
   console.log(`  per topic (ok/attempted): ${facetCounts(targets, "topic").map(([t, n]) => `${topicLabel(t)} ${okList.filter((d) => d.topic === t).length}/${n}`).join(", ")}`);
   console.log(`  top agencies: ${facetCounts(targets, "agency").slice(0, 6).map(([a, n]) => `${a} ${n}`).join(", ")}`);
@@ -224,6 +259,10 @@ async function buildSparks() {
   if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 10).join("; ")}${skipped.length > 10 ? ` … +${skipped.length - 10}` : ""}`);
 }
 if (SPARKS_N > 0) await buildSparks().catch((e) => console.log(`SKIP sparklines: ${e.message}`));
+if (SPARKS_N > 0 && !existsSync(new URL("sparks.json", out))) {
+  const prev = await previous("sparks.json");
+  if (prev) { writeFileSync(new URL("sparks.json", out), JSON.stringify(prev)); carried.push("sparks.json"); console.log(`CARRIED sparks.json from ${prevBase} (built ${prev.builtAt})`); }
+}
 
 // ---------- 4. stories: pre-built so story pages make no API calls ----------
 /**
@@ -608,13 +647,23 @@ if (!process.env.SKIP_STORIES) {
       if (story.facts) console.log(`     facts: ${JSON.stringify(story.facts)}`);
     } catch (e) {
       for (const l of lines) console.log(`     ${l}`);
-      console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
-      freshness.push({ slug, after: null, limit: null, status: "missing", sources: [] });
+      const prev = await previous(`stories/${slug}.json`);
+      const meta = STORIES.find((x) => x.slug === slug);
+      if (prev?.periods?.length) {
+        writeFileSync(new URL(`stories/${slug}.json`, out), JSON.stringify(prev));
+        if (meta) writeFileSync(new URL(`s/${slug}.html`, out), sharePage(meta, prev));
+        carried.push(`stories/${slug}.json`);
+        console.log(`CARRIED ${slug}: ${e.message}; kept the previous site's story (to ${latestPeriod(prev)}, built ${prev.builtAt})`);
+        freshness.push({ slug, after: latestPeriod(prev), limit: null, status: "carried", sources: [] });
+      } else {
+        console.log(`SKIP ${slug}: ${e.message} (the story page will say its data isn't in this build)`);
+        freshness.push({ slug, after: null, limit: null, status: "missing", sources: [] });
+      }
     }
   }
   // Before/after: the live site's previous story files (12 small reads of our own site).
   console.log("\n--- freshness ---");
-  const liveBase = process.env.STORIES_LIVE_URL || `https://${PROXIED_HOSTS[0]}/stories/`;
+  const liveBase = process.env.STORIES_LIVE_URL || `${prevBase}stories/`;
   for (const row of freshness) {
     row.before = null;
     if (liveBase !== "none") {
@@ -628,7 +677,7 @@ if (!process.env.SKIP_STORIES) {
     for (const s of r.sources) console.log(`     source ${s.id} to ${s.coverageEnd ?? "?"}${s.counted ? "" : ` (not counted: ${notCountedReason(s)})`}`);
   }
   const nStale = freshness.filter((r) => r.status === "stale").length;
-  console.log(`freshness: ${freshness.filter((r) => r.status === "ok").length} ok, ${nStale} stale, ${freshness.filter((r) => r.status === "unknown").length} unknown (no coverage date), ${freshness.filter((r) => r.status === "missing").length} missing`);
+  console.log(`freshness: ${freshness.filter((r) => r.status === "ok").length} ok, ${nStale} stale, ${freshness.filter((r) => r.status === "unknown").length} unknown (no coverage date), ${freshness.filter((r) => r.status === "missing").length} missing, ${freshness.filter((r) => r.status === "carried").length} carried over`);
   writeFileSync(new URL("freshness.json", out), JSON.stringify({ builtAt: new Date().toISOString(), stories: freshness }, null, 1));
   // The freshness gate: a story older than its datasets fails the build (after the remaining
   // steps, so the log is complete). The deploy then keeps the previous site.
@@ -689,3 +738,7 @@ if (!process.env.SKIP_RECORDS && datasets.length) {
     } catch (e) { console.log(`shape ${target.id}: FAILED ${e.message}`); }
   }
 }
+
+// ---------- summary ----------
+const ns = netState();
+console.log(`\nbuild: ${carried.length ? `DEGRADED, carried over from ${prevBase}: ${carried.join(", ")}` : "no files carried over"}${ns.down ? "; data.gov.sg was unreachable" : ""}${ns.budgetSpent ? "; the BUILD_MAX_MINUTES budget ran out" : ""}`);
