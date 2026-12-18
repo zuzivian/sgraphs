@@ -44,7 +44,8 @@ The build does three network steps, and none of them fails the build:
 **Reproducing the deploy build locally.** `npm run build:local` runs the same `scripts/build.mjs`
 the deploy ran, with any of the variables below passed through. It first checks Node (20 or later)
 and that the data hosts answer, and stops at once (exit 2) naming any that are blocked, instead of
-logging retries for 40 minutes. Then it checks `dist/` has every file a deploy needs (exit 3 if not)
+logging retries for 40 minutes. It runs `npm test` first, as the deploy did (exit 4 on failure; `--no-test`
+skips it). Then it checks `dist/` has every file a deploy needs (exit 3 if not)
 and keeps the full log in `build.log`. Behind an HTTPS proxy it sets `NODE_USE_ENV_PROXY=1` so
 Node's `fetch` uses `HTTPS_PROXY`. `npm run build:local -- --offline` is the copy-only build.
 

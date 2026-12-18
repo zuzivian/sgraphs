@@ -1,6 +1,6 @@
 // `npm run build:local`: build dist/ the way the deploy did, from any machine.
-//   1. checks Node (>= 20) and that the data hosts answer; stops early, naming any blocked host
-//   2. runs scripts/build.mjs with the deploy's settings (your env vars pass through)
+//   1. checks Node (>= 20; the deploy used 22) and that the data hosts answer; stops early, naming any blocked host
+//   2. runs `npm test` (the deploy did; skip with --no-test), then scripts/build.mjs with the deploy's settings (your env vars pass through)
 //   3. checks dist/ holds every file a deploy needs, and keeps the full log in build.log
 // `npm run build:local -- --offline` does the copy-only build (SKIP_SNAPSHOT=1) and checks that.
 // Behind an HTTPS proxy (HTTPS_PROXY set) Node's fetch is told to use it.
@@ -55,6 +55,13 @@ if (!offline) {
     console.error("Allow those hosts (or run where they're reachable), or use `npm run build:local -- --offline` for a copy-only build.");
     process.exit(2);
   }
+}
+
+if (!process.argv.includes("--no-test")) {
+  console.log("npm test (as the deploy did; --no-test skips it):");
+  const t = await new Promise((resolve) => spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["test", "--silent"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] }).on("close", resolve));
+  if (t !== 0) { console.error(`build:local stopped: npm test failed (exit ${t}); run it to see why`); process.exit(4); }
+  console.log("  unit tests passed");
 }
 
 const env = { ...process.env, ...(offline ? { SKIP_SNAPSHOT: "1" } : {}), ...(proxy && !offline ? { NODE_USE_ENV_PROXY: "1" } : {}) };
