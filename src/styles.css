@@ -317,6 +317,16 @@ select:disabled, input:disabled { opacity: .55; }
 .pyr-bar.sex-m { fill: var(--series-1); }
 .pyr-bar.sex-f { fill: var(--series-2); }
 .pyr-bar.active { stroke: var(--ink); stroke-width: 1.5; }
+.pyr-bar.cohort { stroke: var(--ink); stroke-width: 2.5; paint-order: stroke; }
+.tick.age.cohort { font-weight: 700; fill: var(--ink); }
+.cohort-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+.cohort-label { font-weight: 600; font-size: 0.92rem; }
+.cohort-year { width: 6.5em; min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+.cohort-year[aria-invalid="true"] { border-color: var(--ink); }
+.cohort-hint { font-size: 0.82rem; color: var(--ink-3); }
+.cohort-out { order: -1; flex-basis: 100%; margin: 0 0 2px; font-size: 0.92rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.cohort-out:empty { display: none; }
+@media (pointer: coarse), (max-width: 559px) { .cohort-year, .cohort-form .btn { min-height: 44px; } .cohort-year { font-size: 16px; } }
 .pyr-ghost { fill: none; stroke: var(--ink); stroke-width: 1.25; opacity: 0.55; }
 .pyramid-svg .age { fill: var(--ink-2); font-size: 11px; }
 .legend-label.sex-m, .legend-label.sex-f { fill: var(--ink); font-size: 12px; font-weight: 600; }

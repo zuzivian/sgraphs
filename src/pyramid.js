@@ -5,6 +5,7 @@ import { mountTimeline } from "./timeline.js";
 import { niceTicks, formatNumber } from "./parse.js";
 import { medianAge } from "./storyutil.js";
 import { deltaText } from "./delta.js";
+import { cohortAt, cohortText, birthRange, validBirthYear, loadBirthYear, saveBirthYear } from "./cohort.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v); parent?.appendChild(n); return n; };
@@ -24,6 +25,32 @@ export function mountPyramid(root, data, opts = {}) {
   root.innerHTML = "";
   root.appendChild(wrap);
   const readout = document.createElement("p"); readout.className = "pyramid-readout"; root.appendChild(readout);
+  // Find your cohort: a birth year (kept on this device only) highlights your age band each year.
+  const br = birthRange(data.periods);
+  const cohort = document.createElement("form"); cohort.className = "cohort-form"; cohort.noValidate = true;
+  cohort.innerHTML = `<label class="cohort-label" for="cohort-year-${opts.id || "p"}">Born in</label>
+    <input class="cohort-year" id="cohort-year-${opts.id || "p"}" type="number" inputmode="numeric" min="${br.min}" max="${br.max}" step="1" placeholder="e.g. 1990" autocomplete="off">
+    <button type="submit" class="btn small cohort-go">Find me</button>
+    <button type="button" class="btn small cohort-forget" hidden>Forget</button>
+    <span class="cohort-hint">Stays on this device.</span>
+    <p class="cohort-out" aria-live="polite"></p>`;
+  root.appendChild(cohort);
+  const cIn = cohort.querySelector(".cohort-year"), cOut = cohort.querySelector(".cohort-out"), cForget = cohort.querySelector(".cohort-forget");
+  let birth = validBirthYear(loadBirthYear(), data.periods), cohortShown = "";
+  const setBirth = (y) => {
+    birth = y; saveBirthYear(y); cohortShown = "";
+    cForget.hidden = y == null; cohort.classList.toggle("on", y != null);
+    tl.redraw();
+  };
+  cohort.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const y = validBirthYear(cIn.value.trim(), data.periods);
+    if (y == null) { cOut.textContent = `Enter a year from ${br.min} to ${br.max}.`; cIn.setAttribute("aria-invalid", "true"); cIn.focus(); return; }
+    cIn.removeAttribute("aria-invalid");
+    setBirth(y);
+  });
+  cForget.addEventListener("click", () => { cIn.value = ""; setBirth(null); cOut.textContent = ""; cIn.focus(); });
+  if (birth != null) { cIn.value = String(birth); cForget.hidden = false; cohort.classList.add("on"); }
   const tip = document.createElement("div"); tip.className = "tooltip"; tip.setAttribute("aria-hidden", "true"); root.appendChild(tip);
   const table = document.createElement("details"); table.className = "table-view"; table.innerHTML = `<summary>Data for this year</summary><div class="pyr-table"></div>`; root.appendChild(table);
   const tl = mountTimeline(wrap, { labels: data.periods, times: data.periods.map(Number), msPerPeriod: opts.msPerPeriod, autoplay: opts.autoplay, onPeriod: opts.onPeriod, describe: opts.describe || "Population pyramid", compare: opts.compare });
@@ -56,7 +83,8 @@ export function mountPyramid(root, data, opts = {}) {
     el("text", { x: cx - mid / 2 - 18, y: 16, "text-anchor": "end", class: "legend-label sex-m" }, svg).textContent = "Men";
     el("rect", { x: cx + mid / 2 + 2, y: 7, width: 10, height: 10, rx: 2, class: "pyr-bar sex-f" }, svg);
     el("text", { x: cx + mid / 2 + 18, y: 16, class: "legend-label sex-f" }, svg).textContent = "Women";
-    for (let k = 0; k < B; k++) el("text", { x: cx, y: Y(k) + rowH / 2, dy: "0.32em", "text-anchor": "middle", class: "tick age" }, svg).textContent = data.bands[k];
+    const ages = [];
+    for (let k = 0; k < B; k++) { const t = el("text", { x: cx, y: Y(k) + rowH / 2, dy: "0.32em", "text-anchor": "middle", class: "tick age" }, svg); t.textContent = data.bands[k]; ages.push(t); }
     const bars = { M: [], F: [] };
     for (const [sex, s] of [["M", -1], ["F", 1]]) for (let k = 0; k < B; k++) {
       const r = el("rect", { y: Y(k) + 1, height: rowH - 2, rx: 2, class: `pyr-bar sex-${sex.toLowerCase()}` }, svg);
@@ -76,7 +104,7 @@ export function mountPyramid(root, data, opts = {}) {
         ghosts[sex].classList.remove("cmp-ghost"); void ghosts[sex].getBBox?.(); ghosts[sex].classList.toggle("cmp-ghost", cmpA() >= 0);
       }
     };
-    return { cx, mid, len, bars, bg, setGhost, ghostLabel, ghostAt: -1 };
+    return { cx, mid, len, bars, bg, setGhost, ghostLabel, ghostAt: -1, ages };
   }
   const cmpA = () => tl.compare?.a ?? -1;
   function at(f) {
@@ -93,11 +121,18 @@ export function mountPyramid(root, data, opts = {}) {
       parts.ghostLabel.textContent = A >= 0 ? `Outline: moment A, ${data.periods[A]}` : `Outline: ${data.periods[0]}`;
     }
     if (tl.compare) tl.compare.setDelta(A >= 0 ? compareLine(A, i) : "");
+    const ck = birth != null ? cohortAt(data, i, birth).k : -1;
+    parts.ages.forEach((t, k) => t.classList.toggle("cohort", k === ck));
+    // One announcement per settled year: quiet while playing, so the live region doesn't chatter.
+    cOut.setAttribute("aria-live", tl.playing ? "off" : "polite");
+    const ct = birth != null ? cohortText(data, i, birth) : "";
+    if (ct !== cohortShown) { cohortShown = ct; if (birth != null) cOut.textContent = ct; }
     for (const sex of ["M", "F"]) bars[sex].forEach(({ r, s }, k) => {
       const w = len(row[sex][k]);
       r.setAttribute("x", (s < 0 ? cx - mid / 2 - w : cx + mid / 2).toFixed(1));
       r.setAttribute("width", Math.max(0, w).toFixed(1));
       r.classList.toggle("active", hover?.sex === sex && hover?.k === k);
+      r.classList.toggle("cohort", k === ck);
     });
     if (pct) {
       const r = data.values[i];
