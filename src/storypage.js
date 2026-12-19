@@ -278,7 +278,7 @@ export async function renderStory(view, slug, { signal } = {}) {
     at: d.kind === "barrace" ? (aIdx >= 0 ? aLabel : null) : aIdx,
     onChange: (x) => syncCompareParam(typeof x === "number" ? (x >= 0 ? d.periods[x] : null) : x),
   };
-  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState, compare, ...(d.kind === "barrace" ? { onPin: () => {} } : {}), ...(startAt >= 0 || aIdx >= 0 ? { autoplay: false } : {}) });
+  const chart = mount(chartRoot, d, { id: slug, entityLabel: s.entityLabel, describe, state, onState, compare, ...(d.kind === "barrace" ? { onPin: () => {}, pins: (params().get("pin") || "").split(",").filter(Boolean) } : {}), ...(startAt >= 0 || aIdx >= 0 ? { autoplay: false } : {}) });
   if (startAt >= 0) {
     chart.setPeriod(startAt);
     const sp = spotlightFor(s, d), box = $("#story-spot");

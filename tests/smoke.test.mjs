@@ -2370,3 +2370,82 @@ test("story: find your cohort on the pyramids (birth year stays on the device)",
     await ctx.close();
   }
 });
+
+test("home: Higher or lower? (computed rounds, streak on the device, link to the moment)", async () => {
+  const { holMeasure } = await import("../src/higherlower.js");
+  const { STORIES: SS } = await import("../src/stories.js");
+  /** The right answer for the round on screen, worked out from the story data. */
+  const answer = async (p) => {
+    const [q, meta] = await Promise.all([p.locator(".hol-q").textContent(), p.locator(".hol-m").textContent()]);
+    const title = meta.split(" · ").pop(), slug = SS.find((x) => x.title === title).slug, d = JSON.parse(STORY[slug]);
+    const i = d.periods.indexOf(q.match(/^In (.+), which was higher\?$/)[1]), m = holMeasure(d);
+    const names = await p.locator(".hol-opt .hol-name").allTextContents();
+    const v = names.map((n) => m.get(d.entities.find((e) => e.label === n), i));
+    return { right: v[0] > v[1] ? 0 : 1, slug, d };
+  };
+  {
+    const { p, ctx, errors } = await storyPage({ reducedMotion: "reduce" });
+    await p.goto(BASE);
+    await p.locator("#hol .hol-card").scrollIntoViewIfNeeded();
+    await p.locator("#hol .hol-opt").first().waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".hol-score").textContent(), "Streak 0 · best 0");
+    // Right answer: "Right", streak 1, both figures and bars shown, focus on Next.
+    let a = await answer(p);
+    await p.locator(".hol-opt").nth(a.right).click();
+    assert.match(await p.locator(".hol-result").textContent(), /^Right: .+ (is [\d.,]+× |is [\d.]+ points above |was higher).+ in .+\.$/);
+    assert.equal(await p.locator(".hol-score").textContent(), "Streak 1 · best 1");
+    assert.equal(await p.locator(".hol-opt .hol-val").evaluateAll((xs) => xs.filter((x) => x.textContent).length), 2);
+    assert.equal(await p.evaluate(() => document.activeElement.classList.contains("hol-next")), true);
+    assert.equal(await p.locator(".hol-opt.higher").getAttribute("data-side"), a.right === 0 ? "a" : "b");
+    assert.deepEqual(JSON.parse(await p.evaluate(() => localStorage.getItem("sgraphs.hol"))), { streak: 1, best: 1, played: 1 });
+    // A second click doesn't score again.
+    await p.locator(".hol-opt").nth(1 - a.right).dispatchEvent("click");
+    assert.equal(await p.locator(".hol-score").textContent(), "Streak 1 · best 1");
+    // Keyboard: Enter on Next deals a new round and focuses its first option; Enter picks it.
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => document.activeElement?.classList.contains("hol-opt") && !document.querySelector(".hol-card.revealed"));
+    a = await answer(p);
+    await p.locator(".hol-opt").nth(1 - a.right).focus();
+    await p.keyboard.press("Enter");
+    assert.match(await p.locator(".hol-result").textContent(), /^Not this time: /);
+    assert.equal(await p.locator(".hol-score").textContent(), "Streak 0 · best 1");
+    // The link opens that moment in the story with both answers marked.
+    const href = await p.locator(".hol-link").getAttribute("href");
+    assert.ok(href.startsWith(`#/story/${a.slug}?at=`), href);
+    await p.locator(".hol-link").click();
+    await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+    await p.waitForFunction((at) => document.querySelector("#story-chart .period-out")?.textContent === at, decodeURIComponent(href.match(/at=([^&]+)/)[1]), { timeout: 5000 });
+    assert.equal(await p.locator(a.d.kind === "barrace" ? "#story-chart .race-row.pinned" : "#story-chart .hl-chip").count(), 2);
+    // Remembered on this device; searching hides the game.
+    await p.goto(BASE);
+    await p.locator("#hol .hol-card").scrollIntoViewIfNeeded();
+    await p.locator("#hol .hol-opt").first().waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".hol-score").textContent(), "Streak 0 · best 1");
+    await p.fill("#q", "rain");
+    await p.waitForFunction(() => document.querySelector("#hol").hidden);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: '{"cards":{}}' }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE);
+    await p.locator("#hol .hol-card").scrollIntoViewIfNeeded();
+    await p.locator("#hol .hol-opt").first().waitFor({ timeout: 15000 });
+    await p.locator(".hol-opt").first().tap();
+    await p.locator(".hol-next").waitFor();
+    const m = await p.evaluate(() => ({
+      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      small: [...document.querySelectorAll(".hol-opt, .hol-next")].map((b) => b.getBoundingClientRect()).filter((r) => r.height < 44).length,
+      instant: getComputedStyle(document.querySelector(".hol-bar i")).transitionDuration === "0s",
+    }));
+    assert.equal(m.over, 0, `${w}: no sideways scroll`);
+    assert.equal(m.small, 0, `${w}: 44 px targets`);
+    assert.equal(m.instant, true, `${w}: reduced motion: bars don't animate`);
+    await ctx.close();
+  }
+});

@@ -827,3 +827,29 @@ header.site { view-transition-name: site-header; }
 @media (pointer: coarse), (max-width: 559px) { .try-chip { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .try-chip { transition: none; } }
 :root[data-motion="off"] .try-chip { transition: none; }
+
+/* Higher or lower? (home) */
+.hol-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 16px; max-width: 640px; }
+.hol-q { font-size: 1.15rem; font-weight: 700; margin: 0; }
+.hol-m { margin: 2px 0 12px; color: var(--ink-3); font-size: 0.88rem; }
+.hol-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hol-opt { display: grid; gap: 6px; align-content: start; text-align: left; min-height: 64px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; transition: border-color var(--dur-ui) var(--ease-inout), background-color var(--dur-ui) var(--ease-inout); }
+@media (hover: hover) { .hol-opt:not([aria-disabled]):hover { border-color: var(--brand); } }
+.hol-opt[aria-disabled] { cursor: default; }
+.hol-name { font-weight: 700; }
+.hol-bar { display: block; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; visibility: hidden; }
+.hol-bar i { display: block; height: 100%; width: 100%; background: var(--ink-3); transform-origin: left center; transform: scaleX(0); transition: transform var(--dur-reveal, 700ms) var(--ease-inout); }
+.hol-val { font-variant-numeric: tabular-nums; color: var(--ink-2); min-height: 1.2em; }
+.revealed .hol-bar { visibility: visible; }
+.revealed .hol-bar i { transform: scaleX(var(--w, 0)); }
+.revealed .hol-opt.higher { border-color: var(--brand); }
+.revealed .hol-opt.higher .hol-bar i { background: var(--brand); }
+.revealed .hol-opt.picked { box-shadow: 0 0 0 2px var(--ink) inset; }
+.hol-result { margin: 12px 0 0; font-variant-numeric: tabular-nums; }
+.hol-result:empty { display: none; }
+.hol-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.hol-score { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse), (max-width: 559px) { .hol-opt { min-height: 72px; } }
+@media (max-width: 359px) { .hol-opts { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .hol-bar i, .hol-opt { transition: none; } }
+:root[data-motion="off"] .hol-bar i { transition: none; }
