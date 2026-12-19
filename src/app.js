@@ -9,7 +9,8 @@ import { renderChart } from "./chart.js";
 import { renderShelves, readyCards } from "./cards.js";
 import { citeAPA, apiSnippets, toCSV, indexSeries, fileBase, chartToSVG, download, svgToPNG } from "./research.js";
 import { FEATURED } from "./featured.js";
-import { renderStory, renderStoryShelf } from "./storypage.js";
+import { renderStory, renderStoryShelf, loadStory } from "./storypage.js";
+import { renderHol } from "./holcard.js";
 import { renderExplore, provenIds, loadSparks, card, annotated } from "./explore.js";
 import { renderTopics, renderTopic } from "./topicpage.js";
 import { renderMoves } from "./moves.js";
@@ -155,6 +156,9 @@ let lastRoute = routeKey(parseHash());
 window.addEventListener("hashchange", () => {
   const key = routeKey(parseHash()), moved = key !== lastRoute;
   lastRoute = key;
+  // A new page starts at the top (story walk-throughs follow the scroll position, so arriving
+  // mid-page would move the chart off a link's ?at= moment). Home keeps its place.
+  if (moved && parseHash().name !== "home") window.scrollTo(0, 0);
   if (moved && typeof document.startViewTransition === "function" && !reducedMotion()) {
     // A newer navigation skips the running transition; that rejects its promises, harmlessly.
     const t = document.startViewTransition(render);
@@ -190,6 +194,7 @@ function renderHome(r) {
         <p class="status hero-status" id="status" role="status" aria-live="polite"></p>
       </section>
       <div id="stories" class="shelves"></div>
+      <div id="hol" class="shelves"></div>
       <div id="moves" class="shelves"></div>
       <div id="shelves" class="shelves"></div>
       <section aria-labelledby="results-h" id="results-section"><h2 id="results-h" class="section-h"></h2><ol class="results" id="results"></ol></section>`;
@@ -197,6 +202,7 @@ function renderHome(r) {
     homeCtl?.abort();
     homeCtl = new AbortController();
     renderStoryShelf($("#stories"), { signal: homeCtl.signal });
+    renderHol($("#hol"), { loadStory, signal: homeCtl.signal });
     renderShelves($("#shelves"), { signal: homeCtl.signal });
     $("#surprise").addEventListener("click", (e) => surprise(e.currentTarget));
     const input = $("#q");
@@ -238,6 +244,7 @@ function refreshHome() {
   const browsing = Boolean(q.trim() || agency);
   $("#shelves").hidden = browsing;
   $("#stories").hidden = browsing;
+  $("#hol").hidden = browsing;
   $("#results-section").hidden = !browsing;
   $("#browse-all").hidden = browsing;
 
