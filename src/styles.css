@@ -827,3 +827,12 @@ header.site { view-transition-name: site-header; }
 @media (pointer: coarse), (max-width: 559px) { .try-chip { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .try-chip { transition: none; } }
 :root[data-motion="off"] .try-chip { transition: none; }
+
+/* Hear it: play a series as notes */
+.hear-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+.hear-select { max-width: min(100%, 28em); min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 0.85rem; }
+.hear-pick { min-width: 0; flex: 1 1 12em; }
+.hear-pick .hear-select { width: 100%; }
+.hear-btn[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.hear-legend { flex-basis: 100%; margin: 0; font-size: 0.85rem; color: var(--ink-3); }
+@media (pointer: coarse), (max-width: 559px) { .hear-select { min-height: 44px; font-size: 16px; } }

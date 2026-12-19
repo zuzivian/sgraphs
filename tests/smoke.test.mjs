@@ -2370,3 +2370,71 @@ test("story: find your cohort on the pyramids (birth year stays on the device)",
     await ctx.close();
   }
 });
+
+test("story: Hear it plays a series as notes while the chart follows", async () => {
+  const { soundTracks, legendText } = await import("../src/sonify.js");
+  {
+    const { p, ctx, errors, api } = await storyPage({ only: ["ageing", "women-at-work", "hdb-towns"] });
+    const d = JSON.parse(STORY.ageing);
+    await p.goto(BASE + "#/story/ageing?at=1990");
+    await p.locator("#story-hear:not([hidden])").waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".hear-legend").textContent(), legendText(soundTracks(d)[0], d.periods));
+    assert.equal(await p.locator(".hear-select").count(), 0, "one track: no picker");
+    // Keyboard: Enter on the button starts it; the chart steps through the years with the notes.
+    await p.locator(".hear-btn").focus();
+    await p.keyboard.press("Enter");
+    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "true");
+    await p.waitForFunction(() => Number(document.querySelector("#story-chart .period-out").textContent) >= 1995, null, { timeout: 5000 });
+    // It ends on its own at the last year and resets.
+    await p.waitForFunction(() => document.querySelector(".hear-btn").getAttribute("aria-pressed") === "false", null, { timeout: 15000 });
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), d.periods.at(-1));
+    // Rate pyramids have nothing to play.
+    await p.goto("about:blank");
+    await p.goto(BASE + "#/story/women-at-work");
+    await p.locator("#story-chart svg").first().waitFor({ timeout: 15000 });
+    assert.equal(await p.locator("#story-hear").isHidden(), true);
+    assert.equal(api(), 0, "no API calls");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    // Many entities: a picker, the highlighted one first; Stop stops; changing track stops too.
+    // (Phone width: there the walkthrough doesn't move the chart when the page scrolls.)
+    const { p, ctx, errors, api } = await storyPage({ width: 390, only: ["hdb-towns"] });
+    const h = JSON.parse(STORY["hdb-towns"]);
+    await p.goto(BASE + `#/story/hdb-towns?at=${encodeURIComponent(h.periods[0])}&hl=PUNGGOL`);
+    await p.locator("#story-hear:not([hidden])").waitFor({ timeout: 15000 });
+    assert.equal(await p.locator(".hear-select").inputValue(), "PUNGGOL");
+    assert.equal(await p.locator(".hear-select option").count(), h.entities.length);
+    await p.locator(".hear-btn").click();
+    await p.waitForFunction((l) => document.querySelector("#story-chart .period-out").textContent !== l, h.periods[0]);
+    await p.locator(".hear-btn").click();
+    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "false");
+    const stoppedAt = await p.locator("#story-chart .period-out").textContent();
+    await p.waitForTimeout(600);
+    assert.equal(await p.locator("#story-chart .period-out").textContent(), stoppedAt, "stays where it stopped");
+    await p.locator(".hear-btn").click();
+    await p.locator(".hear-select").selectOption("BISHAN");
+    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "false");
+    assert.match(await p.locator(".hear-legend").textContent(), /^Bishan: /);
+    assert.equal(api(), 0, "no API calls");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  for (const w of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+    await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+    await p.goto(BASE + "#/story/coe");
+    await p.locator("#story-hear:not([hidden])").waitFor({ timeout: 15000 });
+    const m = await p.evaluate(() => ({
+      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      small: [...document.querySelectorAll(".hear-btn, .hear-select")].map((b) => b.getBoundingClientRect()).filter((r) => r.height < 44).length,
+    }));
+    assert.equal(m.over, 0, `${w}: no sideways scroll`);
+    assert.equal(m.small, 0, `${w}: 44 px targets`);
+    await ctx.close();
+  }
+});
