@@ -18,6 +18,7 @@ import { renderPoke, pokeOrder } from "./poke.js";
 import { syncCompareParam } from "./compare.js";
 import { asOfText } from "./freshness.js";
 import { storyPrompts } from "./prompts.js";
+import { soundTracks, schedule, legendText, playSchedule } from "./sonify.js";
 import { scrollCue } from "./scrollcue.js";
 import { guessSeries, mountGuess, markGuessed, guessMode, setGuessMode } from "./guess.js";
 import { renderThread, markCards, markExplored } from "./explored.js";
@@ -210,7 +211,7 @@ export async function renderStory(view, slug, { signal } = {}) {
         <div class="story-narrative" id="story-narrative"></div></header>
       <div class="scrolly" id="story-scrolly">
         <section class="panel scrolly-chart"><div class="story-spot" id="story-spot" hidden></div><div class="try-row" id="story-try" role="group" aria-label="Try a comparison" hidden></div><div class="chart-wrap" id="story-chart"><div class="chart-state" role="status"><span class="spinner" aria-hidden="true"></span> Loading the story…</div></div>
-          <p class="note" id="story-size"></p><p class="as-of" id="story-asof" hidden></p></section>
+          <div class="hear-row" id="story-hear" hidden></div><p class="note" id="story-size"></p><p class="as-of" id="story-asof" hidden></p></section>
       </div>
       <section class="story-notes" aria-labelledby="notice-h"><h2 id="notice-h" class="section-h">What to notice</h2><ul id="story-notice"></ul>
         <h2 class="section-h">Caveats</h2><ul id="story-caveats"></ul></section>
@@ -288,8 +289,9 @@ export async function renderStory(view, slug, { signal } = {}) {
   }
   const walk = walkthrough($("#story-scrolly"), chart, momentsFor(s, d), d, s);
   tryPrompts($("#story-try"), chart, d, momentsFor(s, d));
+  const hear = hearIt($("#story-hear"), chart, d);
   const guess = guessFirst(slug, s, d, chart);
-  return () => { guess.destroy(); walk.destroy(); chart.destroy(); };
+  return () => { hear.destroy(); guess.destroy(); walk.destroy(); chart.destroy(); };
 }
 
 /**
@@ -314,6 +316,39 @@ function tryPrompts(row, chart, d, moments) {
     chart.compare.set(p.a, { focus: false });
     chart.scrubTo(p.to);
   });
+}
+
+/**
+ * Hear it: plays a series as notes (low values low, high values high), one per period, while the
+ * chart steps along. A button, so it works from the keyboard; nothing plays until it's pressed.
+ * The line under it says what the lowest and highest notes are, computed from the data.
+ */
+function hearIt(row, chart, d) {
+  const pinned = d.kind === "barrace" ? chart.pinned || [] : chart.highlight?.hl || [];
+  const tracks = soundTracks(d, { pinned });
+  if (!row || !tracks.length || !(globalThis.AudioContext || globalThis.webkitAudioContext)) return { destroy() {} };
+  row.innerHTML = `<button type="button" class="btn small hear-btn" aria-pressed="false"><span aria-hidden="true">♪</span> Hear it</button>
+    ${tracks.length > 1 ? `<label class="hear-pick"><span class="sr-only">Series to hear</span><select class="hear-select">${tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join("")}</select></label>` : ""}
+    <p class="hear-legend"></p>`;
+  row.hidden = false;
+  const btn = row.querySelector(".hear-btn"), sel = row.querySelector(".hear-select"), legend = row.querySelector(".hear-legend");
+  let player = null;
+  const track = () => tracks.find((t) => t.id === sel?.value) || tracks[0];
+  const showLegend = () => { legend.textContent = legendText(track(), d.periods); };
+  const stop = () => { player?.stop(); };
+  const setPlaying = (on) => { btn.setAttribute("aria-pressed", String(on)); btn.innerHTML = on ? `<span aria-hidden="true">■</span> Stop` : `<span aria-hidden="true">♪</span> Hear it`; row.classList.toggle("playing", on); };
+  showLegend();
+  sel?.addEventListener("change", () => { stop(); showLegend(); });
+  btn.addEventListener("click", () => {
+    if (player) { stop(); return; }
+    chart.pause?.();
+    setPlaying(true);
+    player = playSchedule(schedule(track().values), {
+      onNote: (i) => chart.setPeriod(i),
+      onEnd: () => { player = null; setPlaying(false); },
+    });
+  });
+  return { destroy() { stop(); } };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HOL_STORIES, holMeasure, distinct, makeRound, barWidths, score } from "../src/higherlower.js";
+import { HOL_STORIES, holMeasure, distinct, makeRound, barWidths, score, raceRows } from "../src/higherlower.js";
 import { STORIES } from "../src/stories.js";
 import { storyFixtures } from "./fixtures/stories-json.mjs";
 
@@ -63,4 +63,15 @@ test("score: streak counts right answers in a row; best keeps the record", () =>
   s = score(s, true); s = score(s, true); s = score(s, false); s = score(s, true);
   assert.deepEqual(s, { streak: 1, best: 2, played: 4 });
   assert.deepEqual(score(undefined, true), { streak: 1, best: 1, played: 1 });
+});
+
+test("bar races: both answers are among the rows the race draws, so the story link shows them", () => {
+  for (const slug of HOL_STORIES.filter((x) => F[x].kind === "barrace")) {
+    const d = F[slug], m = holMeasure(d), n = raceRows(d);
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = makeRound(slug, d, seeded(seed));
+      const ranked = d.entities.filter((e) => m.get(e, r.i) != null).sort((x, y) => m.get(y, r.i) - m.get(x, r.i)).map((e) => e.id);
+      for (const id of [r.a.id, r.b.id]) assert.ok(ranked.indexOf(id) < n, `${slug} seed ${seed}: ${id} is rank ${ranked.indexOf(id) + 1} of ${n} shown`);
+    }
+  }
 });

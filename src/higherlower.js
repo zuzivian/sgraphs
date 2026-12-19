@@ -19,6 +19,9 @@ export function holMeasure(d) {
   return null;
 }
 
+/** Rows a bar race shows in its default view (barrace.js: the view's top, else 12). */
+export const raceRows = (d) => (Array.isArray(d.views) ? d.views[0]?.top : null) ?? 12;
+
 /** Far enough apart to be a fair question: 5% apart (or 1 point for rates). */
 export function distinct(va, vb, unit) {
   if (va == null || vb == null || !Number.isFinite(va) || !Number.isFinite(vb) || va === vb) return false;
@@ -42,7 +45,9 @@ export function makeRound(slug, d, rng = Math.random) {
   const pick = (xs) => xs[Math.floor(rng() * xs.length)];
   for (let tries = 0; tries < 40; tries++) {
     const i = tries < 30 ? order[Math.floor(rng() * recent)] : pick(order);
-    const have = d.entities.filter((e) => m.get(e, i) != null);
+    let have = d.entities.filter((e) => m.get(e, i) != null);
+    // A bar race draws only its top rows, so both answers must be among them to show in the story.
+    if (d.kind === "barrace") have = have.sort((x, y) => m.get(y, i) - m.get(x, i)).slice(0, raceRows(d));
     if (have.length < 2) continue;
     const ea = pick(have), eb = pick(have.filter((e) => e !== ea));
     const va = m.get(ea, i), vb = m.get(eb, i);
