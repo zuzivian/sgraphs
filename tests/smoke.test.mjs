@@ -2383,10 +2383,11 @@ test("story: Hear it plays a series as notes while the chart follows", async () 
     // Keyboard: Enter on the button starts it; the chart steps through the years with the notes.
     await p.locator(".hear-btn").focus();
     await p.keyboard.press("Enter");
-    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "true");
+    assert.equal(await p.locator(".hear-btn").getAttribute("data-playing"), "true");
+    assert.match(await p.locator(".hear-btn").textContent(), /Stop$/);
     await p.waitForFunction(() => Number(document.querySelector("#story-chart .period-out").textContent) >= 1995, null, { timeout: 5000 });
     // It ends on its own at the last year and resets.
-    await p.waitForFunction(() => document.querySelector(".hear-btn").getAttribute("aria-pressed") === "false", null, { timeout: 15000 });
+    await p.waitForFunction(() => document.querySelector(".hear-btn").dataset.playing === "false", null, { timeout: 15000 });
     assert.equal(await p.locator("#story-chart .period-out").textContent(), d.periods.at(-1));
     // Rate pyramids have nothing to play.
     await p.goto("about:blank");
@@ -2409,13 +2410,13 @@ test("story: Hear it plays a series as notes while the chart follows", async () 
     await p.locator(".hear-btn").click();
     await p.waitForFunction((l) => document.querySelector("#story-chart .period-out").textContent !== l, h.periods[0]);
     await p.locator(".hear-btn").click();
-    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "false");
+    assert.equal(await p.locator(".hear-btn").getAttribute("data-playing"), "false");
     const stoppedAt = await p.locator("#story-chart .period-out").textContent();
     await p.waitForTimeout(600);
     assert.equal(await p.locator("#story-chart .period-out").textContent(), stoppedAt, "stays where it stopped");
     await p.locator(".hear-btn").click();
     await p.locator(".hear-select").selectOption("BISHAN");
-    assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), "false");
+    assert.equal(await p.locator(".hear-btn").getAttribute("data-playing"), "false");
     assert.match(await p.locator(".hear-legend").textContent(), /^Bishan: /);
     assert.equal(api(), 0, "no API calls");
     assert.deepEqual(errors, []);
@@ -2460,7 +2461,7 @@ test("home: Higher or lower? (computed rounds, streak on the device, link to the
     // Right answer: "Right", streak 1, both figures and bars shown, focus on Next.
     let a = await answer(p);
     await p.locator(".hol-opt").nth(a.right).click();
-    assert.match(await p.locator(".hol-result").textContent(), /^Right: .+ (is [\d.,]+× |is [\d.]+ points above |was higher).+ in .+\.$/);
+    assert.match(await p.locator(".hol-result").textContent(), /^Right: .+ (is [\d.,]+× |is [\d.]+ points above |was higher).+ in .+\. Streak 1 · best 1\.$/);
     assert.equal(await p.locator(".hol-score").textContent(), "Streak 1 · best 1");
     assert.equal(await p.locator(".hol-opt .hol-val").evaluateAll((xs) => xs.filter((x) => x.textContent).length), 2);
     assert.equal(await p.evaluate(() => document.activeElement.classList.contains("hol-next")), true);
@@ -2516,4 +2517,97 @@ test("home: Higher or lower? (computed rounds, streak on the device, link to the
     assert.equal(m.instant, true, `${w}: reduced motion: bars don't animate`);
     await ctx.close();
   }
+});
+
+test("accessibility at 375 px: Try, cohort, Hear it and Higher or lower (keyboard, focus, contrast, live regions, motion, targets)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  const p = await ctx.newPage();
+  const errors = []; p.on("pageerror", (e) => errors.push(e.message));
+  await p.route("**/stories/*.json", (r) => { const s = new URL(r.request().url()).pathname.split("/").pop().replace(/\.json$/, ""); return STORY[s] ? r.fulfill({ contentType: "application/json", body: STORY[s] }) : r.fulfill({ status: 404, body: "" }); });
+  await p.route("**/catalog.json", (r) => r.fulfill({ status: 404, body: "" }));
+  await p.route("**/featured.json", (r) => r.fulfill({ contentType: "application/json", body: '{"cards":{}}' }));
+  await p.route(/data\.gov\.sg/, (r) => r.fulfill({ status: 404, body: "{}" }));
+  /** WCAG contrast of every visible text element under sel against its effective background: failures only. */
+  const lowContrast = (sel) => p.evaluate((sel) => {
+  const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const [r, g, b, a = 1] = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r, g, b, a }; };
+  const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const blend = (fg, bg) => ({ r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 });
+  const bgOf = (el) => { const stack = []; for (let n = el; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c && c.a > 0) { stack.push(c); if (c.a >= 1) break; } } let bg = { r: 255, g: 255, b: 255, a: 1 }; for (const c of stack.reverse()) bg = blend(c, bg); return bg; };
+  const out = [];
+  for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll("*")]) {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || !el.getClientRects().length) continue;
+    const fg0 = parse(cs.color), bg = bgOf(el), fg = blend({ ...fg0, a: fg0.a * Number(cs.opacity) }, bg);
+    const L1 = lum(fg), L2 = lum(bg), ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+    const large = parseFloat(cs.fontSize) >= 24 || (parseFloat(cs.fontSize) >= 18.66 && Number(cs.fontWeight) >= 700);
+    out.push({ t: `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${el.textContent.trim().slice(0, 24)}"`, ratio: Math.round(ratio * 100) / 100, need: large ? 3 : 4.5 });
+  }
+  return out.filter((x) => x.ratio < x.need + 0.0001).map((x) => `${x.t} ${x.ratio}/${x.need}`);
+}, sel);
+  /** Tab from the top of the page until sel has focus: { k, ring } or null. */
+  const tabTo = async (sel, max = 600) => {
+    await p.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0); });
+    for (let k = 1; k <= max; k++) {
+      await p.keyboard.press("Tab");
+      const hit = await p.evaluate((sel) => { const a = document.activeElement; if (!a?.matches(sel)) return null; const cs = getComputedStyle(a); return { fv: a.matches(":focus-visible"), ring: cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2 }; }, sel);
+      if (hit) return { k, ...hit };
+    }
+    return null;
+  };
+  const small = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").map((e) => [e.className, Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 44), sel);
+  const over = () => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const still = (sels) => p.evaluate((sels) => sels.filter((s) => { const e = document.querySelector(s); return e && getComputedStyle(e).transitionDuration.split(",").some((d) => parseFloat(d) > 0); }), sels);
+
+  // Story: Try prompts and Hear it.
+  await p.goto(BASE + "#/story/hdb-towns");
+  await p.locator("#story-try:not([hidden])").waitFor({ timeout: 15000 });
+  await p.locator("#story-hear:not([hidden])").waitFor({ timeout: 15000 });
+  for (const sel of [".try-chip", ".hear-btn", ".hear-select"]) {
+    const t = await tabTo(sel);
+    assert.ok(t, `${sel} is reachable with Tab`);
+    assert.ok(t.fv && t.ring, `${sel} shows a visible focus ring`);
+  }
+  await p.locator(".try-chip").first().click();
+  await p.locator(".hear-btn").click();
+  assert.equal(await p.locator(".hear-btn").getAttribute("aria-pressed"), null, "label changes (Hear it/Stop), so not a pressed toggle");
+  assert.match(await p.locator(".hear-btn").textContent(), /Stop$/);
+  assert.deepEqual(await lowContrast("#story-try, #story-hear"), [], "text contrast, pressed states");
+  await p.locator(".hear-btn").click();
+  assert.deepEqual(await still([".try-chip", ".hear-btn"]), [], "reduced motion: no transitions");
+  assert.deepEqual(await small("#story-try button, #story-hear button, #story-hear select, .skip"), []);
+  assert.equal(await over(), 0);
+
+  // Pyramid: Find your cohort.
+  await p.goto("about:blank");
+  await p.goto(BASE + "#/story/ageing?at=2025");
+  await p.locator(".cohort-year").waitFor({ timeout: 15000 });
+  const t = await tabTo(".cohort-year");
+  assert.ok(t?.fv && t.ring, "cohort input: reachable with a visible ring");
+  assert.equal(await p.evaluate(() => document.getElementById(document.querySelector(".cohort-year").getAttribute("aria-describedby"))?.textContent), "Stays on this device.");
+  await p.keyboard.type("1990");
+  await p.keyboard.press("Enter");
+  assert.equal(await p.locator(".cohort-out").getAttribute("aria-live"), "polite");
+  assert.match(await p.locator(".cohort-out").textContent(), /^Born 1990: /);
+  for (const sel of [".cohort-go", ".cohort-forget"]) { const x = await tabTo(sel); assert.ok(x?.fv && x.ring, `${sel}: reachable with a visible ring`); }
+  assert.deepEqual(await lowContrast(".cohort-form, .pyramid-readout"), []);
+  assert.deepEqual(await small(".cohort-form input, .cohort-form button"), []);
+  assert.equal(await over(), 0);
+
+  // Home: Higher or lower?
+  await p.goto("about:blank");
+  await p.goto(BASE);
+  await p.locator("#hol .hol-card").scrollIntoViewIfNeeded();
+  await p.locator("#hol .hol-opt").first().waitFor({ timeout: 15000 });
+  const h = await tabTo(".hol-opt");
+  assert.ok(h?.fv && h.ring, "game options: reachable with a visible ring");
+  await p.keyboard.press("Enter");
+  assert.equal(await p.locator(".hol-result").getAttribute("aria-live"), "polite");
+  assert.match(await p.locator(".hol-result .sr-only").textContent(), /^ Streak \d+ · best \d+\.$/, "the streak is announced with the result");
+  assert.equal(await p.evaluate(() => document.activeElement.classList.contains("hol-next")), true);
+  assert.deepEqual(await lowContrast("#hol"), [], "text contrast, revealed state");
+  assert.deepEqual(await still([".hol-bar i", ".hol-opt"]), []);
+  assert.deepEqual(await small("#hol button, #hol a"), []);
+  assert.equal(await over(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });

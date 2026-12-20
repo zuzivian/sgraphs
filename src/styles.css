@@ -40,7 +40,7 @@ main { flex: 1; padding-bottom: 64px; outline: none; }
 a { color: var(--brand); text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.skip { position: absolute; left: 8px; top: -48px; background: var(--surface); padding: 8px 12px; border-radius: 8px; z-index: 10; }
+.skip { position: absolute; left: 8px; top: -56px; display: inline-flex; align-items: center; min-height: 44px; background: var(--surface); padding: 8px 12px; border-radius: 8px; z-index: 10; }
 .skip:focus { top: 8px; }
 
 /* header */
@@ -833,7 +833,7 @@ header.site { view-transition-name: site-header; }
 .hear-select { max-width: min(100%, 28em); min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 0.85rem; }
 .hear-pick { min-width: 0; flex: 1 1 12em; }
 .hear-pick .hear-select { width: 100%; }
-.hear-btn[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.hear-btn[data-playing="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .hear-legend { flex-basis: 100%; margin: 0; font-size: 0.85rem; color: var(--ink-3); }
 @media (pointer: coarse), (max-width: 559px) { .hear-select { min-height: 44px; font-size: 16px; } }
 
@@ -856,6 +856,7 @@ header.site { view-transition-name: site-header; }
 .revealed .hol-opt.picked { box-shadow: 0 0 0 2px var(--ink) inset; }
 .hol-result { margin: 12px 0 0; font-variant-numeric: tabular-nums; }
 .hol-result:empty { display: none; }
+.hol-link { display: inline-flex; align-items: center; gap: 0.3em; min-height: 44px; }
 .hol-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
 .hol-score { white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (pointer: coarse), (max-width: 559px) { .hol-opt { min-height: 72px; } }

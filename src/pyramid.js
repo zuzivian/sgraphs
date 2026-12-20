@@ -29,10 +29,10 @@ export function mountPyramid(root, data, opts = {}) {
   const br = birthRange(data.periods);
   const cohort = document.createElement("form"); cohort.className = "cohort-form"; cohort.noValidate = true;
   cohort.innerHTML = `<label class="cohort-label" for="cohort-year-${opts.id || "p"}">Born in</label>
-    <input class="cohort-year" id="cohort-year-${opts.id || "p"}" type="number" inputmode="numeric" min="${br.min}" max="${br.max}" step="1" placeholder="e.g. 1990" autocomplete="off">
+    <input class="cohort-year" id="cohort-year-${opts.id || "p"}" type="number" inputmode="numeric" min="${br.min}" max="${br.max}" step="1" placeholder="e.g. 1990" autocomplete="off" aria-describedby="cohort-hint-${opts.id || "p"}">
     <button type="submit" class="btn small cohort-go">Find me</button>
     <button type="button" class="btn small cohort-forget" hidden>Forget</button>
-    <span class="cohort-hint">Stays on this device.</span>
+    <span class="cohort-hint" id="cohort-hint-${opts.id || "p"}">Stays on this device.</span>
     <p class="cohort-out" aria-live="polite"></p>`;
   root.appendChild(cohort);
   const cIn = cohort.querySelector(".cohort-year"), cOut = cohort.querySelector(".cohort-out"), cForget = cohort.querySelector(".cohort-forget");
