@@ -69,7 +69,8 @@ export function renderHol(root, { loadStory, signal, rng = Math.random } = {}) {
       el.querySelector(".hol-bar i").style.setProperty("--w", String((k === "a" ? wa : wb) / 100));
     }
     card.classList.add("revealed");
-    result.textContent = `${correct ? "Right" : "Not this time"}: ${round.compare} in ${round.period}.`;
+    // The streak is said with the result (one live region, so nothing is announced twice).
+    result.innerHTML = `${esc(correct ? "Right" : "Not this time")}: ${esc(round.compare)} in ${esc(round.period)}.<span class="sr-only"> ${esc(scoreText(s))}.</span>`;
     scoreEl.textContent = scoreText(s);
     link.href = round.link;
     foot.hidden = false;

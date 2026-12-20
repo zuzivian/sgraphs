@@ -327,7 +327,7 @@ function hearIt(row, chart, d) {
   const pinned = d.kind === "barrace" ? chart.pinned || [] : chart.highlight?.hl || [];
   const tracks = soundTracks(d, { pinned });
   if (!row || !tracks.length || !(globalThis.AudioContext || globalThis.webkitAudioContext)) return { destroy() {} };
-  row.innerHTML = `<button type="button" class="btn small hear-btn" aria-pressed="false"><span aria-hidden="true">♪</span> Hear it</button>
+  row.innerHTML = `<button type="button" class="btn small hear-btn"><span aria-hidden="true">♪</span> Hear it</button>
     ${tracks.length > 1 ? `<label class="hear-pick"><span class="sr-only">Series to hear</span><select class="hear-select">${tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join("")}</select></label>` : ""}
     <p class="hear-legend"></p>`;
   row.hidden = false;
@@ -336,7 +336,7 @@ function hearIt(row, chart, d) {
   const track = () => tracks.find((t) => t.id === sel?.value) || tracks[0];
   const showLegend = () => { legend.textContent = legendText(track(), d.periods); };
   const stop = () => { player?.stop(); };
-  const setPlaying = (on) => { btn.setAttribute("aria-pressed", String(on)); btn.innerHTML = on ? `<span aria-hidden="true">■</span> Stop` : `<span aria-hidden="true">♪</span> Hear it`; row.classList.toggle("playing", on); };
+  const setPlaying = (on) => { btn.dataset.playing = String(on); btn.innerHTML = on ? `<span aria-hidden="true">■</span> Stop` : `<span aria-hidden="true">♪</span> Hear it`; row.classList.toggle("playing", on); };
   showLegend();
   sel?.addEventListener("change", () => { stop(); showLegend(); });
   btn.addEventListener("click", () => {
